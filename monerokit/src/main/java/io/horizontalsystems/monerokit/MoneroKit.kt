@@ -469,6 +469,20 @@ class MoneroKit(
     fun transactionKey(hash: String): String? = walletService.transactionKey(hash)
 
     /**
+     * Signs [message] with the spend key of [subaddress], a subaddress of this wallet: wallet2's signMessage,
+     * SigV2 in spend mode. Its hash binds the spend and view public keys of [subaddress]. Returns the
+     * "SigV2..." text after wallet2's verify accepts it for [subaddress]. The kit has no verify call: wallet2's
+     * verify also accepts view-mode signatures, so records are checked elsewhere.
+     *
+     * Throws [SignMessageException], checked in this order: [message] is not printable ASCII (so no NUL) or is
+     * longer than 1024 bytes; no wallet is open; the wallet is a hardware wallet; the wallet is view-only;
+     * [subaddress] is not a subaddress of this wallet (the primary address and integrated addresses are not);
+     * wallet2 reports an error; the result is not SigV2; wallet2's verify rejects the result.
+     * Brings refresh to rest for the sign: call it off Main.
+     */
+    fun signMessage(message: String, subaddress: String): String = MessageSigning.sign(walletService, message, subaddress)
+
+    /**
      * Creates the next subaddress of account 0 and stores the wallet. Refresh is brought to rest for the
      * add, since wallet2's scan reads the table it changes. Returns the new subaddress (addressIndex is
      * numSubaddresses - 1 after the add), or null when no wallet is open. Blocks: call it off Main.

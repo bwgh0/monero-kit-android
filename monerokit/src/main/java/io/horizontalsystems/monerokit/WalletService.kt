@@ -196,6 +196,18 @@ class WalletService(private val context: Context, private val configuredProxy: S
     }
 
     /**
+     * Runs [check] on the open wallet, then signs [message] with the spend key of [address] (see
+     * [Wallet.signMessage]). wallet2 looks [address] up in the subaddress map that its scan grows, so refresh
+     * is brought to rest for the sign. Null when no wallet is open. Can wait QUIESCE_GRACE_MS: keep it off
+     * the main thread.
+     */
+    internal fun signMessage(message: String, address: String, check: (Wallet) -> Unit): Wallet.MessageSignature? =
+        withSession { wallet ->
+            check(wallet)
+            atRest(wallet) { wallet.signMessage(message, address) }
+        }
+
+    /**
      * Adds the next subaddress of [accountIndex] and stores the wallet. Returns it, or null when no wallet
      * is open. wallet2 inserts into the subaddress map that its refresh scan reads, with no lock, so refresh
      * is brought to rest for the add. Can wait QUIESCE_GRACE_MS and a store: keep it off the main thread.

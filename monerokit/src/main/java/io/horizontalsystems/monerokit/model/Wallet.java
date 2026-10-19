@@ -492,8 +492,35 @@ public class Wallet {
 
     public native String getTxKey(String txid);
 
-//virtual std::string signMessage(const std::string &message) = 0;
-//virtual bool verifySignedMessage(const std::string &message, const std::string &addres, const std::string &signature) const = 0;
+    /** A signature from {@link #signMessage}, and whether wallet2's verify accepts it for the same address. */
+    public static final class MessageSignature {
+        public final String signature;
+        public final boolean verified;
+
+        MessageSignature(String signature, boolean verified) {
+            this.signature = signature;
+            this.verified = verified;
+        }
+    }
+
+    /**
+     * wallet2's signMessage: signs message with the spend key of address, which wallet2 looks up in this
+     * wallet's subaddress map (SigV2, spend mode). Then wallet2's verify checks the result for the same
+     * address. Call MoneroKit.signMessage instead: it checks the message, the wallet and the address first,
+     * and it holds refresh at rest, because a scan grows that map.
+     *
+     * @throws IllegalStateException with wallet2's reason when wallet2 signs nothing
+     */
+    public MessageSignature signMessage(String message, String address) {
+        String signature = signMessageJ(message, address);
+        if (signature == null || signature.isEmpty()) throw new IllegalStateException("wallet2 signed nothing");
+        return new MessageSignature(signature, verifySignedMessageJ(message, address, signature));
+    }
+
+    private native String signMessageJ(String message, String address);
+
+    // wallet2's verify also accepts SigV1 and view-mode signatures: it is only the self-check above.
+    private native boolean verifySignedMessageJ(String message, String address, String signature);
 
 //virtual bool parse_uri(const std::string &uri, std::string &address, std::string &payment_id, uint64_t &tvAmount, std::string &tx_description, std::string &recipient_name, std::vector<std::string> &unknown_parameters, std::string &error) = 0;
 //virtual bool rescanSpent() = 0;

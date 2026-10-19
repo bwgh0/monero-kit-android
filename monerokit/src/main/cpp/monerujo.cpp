@@ -274,6 +274,22 @@ void throwIllegalState(JNIEnv *env, const std::string &message) {
     if (illegalState != nullptr) env->ThrowNew(illegalState, message.c_str());
 }
 
+// True when each UTF-16 unit of s is U+0001 to U+007F. Only then is GetStringUTFChars (modified UTF-8)
+// the plain ASCII bytes of s: it gives C0 80 for U+0000, and 2 or 3 bytes for a unit above U+007F.
+static bool isAscii(JNIEnv *env, jstring s) {
+    return env->GetStringUTFLength(s) == env->GetStringLength(s);
+}
+
+// Copies s, which isAscii accepted, byte for byte. False, with an OutOfMemoryError pending, when the
+// JVM cannot give the characters.
+static bool copyAscii(JNIEnv *env, jstring s, std::string &out) {
+    const char *chars = env->GetStringUTFChars(s, nullptr);
+    if (chars == nullptr) return false;
+    out.assign(chars, static_cast<size_t>(env->GetStringUTFLength(s)));
+    env->ReleaseStringUTFChars(s, chars);
+    return true;
+}
+
 /// end helpers
 
 #ifdef __cplusplus
@@ -1812,8 +1828,74 @@ Java_io_horizontalsystems_monerokit_model_Wallet_getLastSubaddress(JNIEnv *env, 
     return env->NewStringUTF(v[num - 1]->getAddress().c_str());
 }
 */
-//virtual std::string signMessage(const std::string &message) = 0;
+//virtual std::string signMessage(const std::string &message, const std::string &address = "") = 0;
+// SigV2 in spend mode, with the spend key of address, which wallet2 looks up in this wallet. wallet2
+// sets an error status when it signs nothing, and it never clears an older one (a failed refresh), so
+// only an error that is new in this call counts. Raises IllegalStateException with wallet2's reason.
+JNIEXPORT jstring JNICALL
+Java_io_horizontalsystems_monerokit_model_Wallet_signMessageJ(JNIEnv *env, jobject instance,
+                                                    jstring message, jstring address) {
+    if (message == nullptr || address == nullptr || !isAscii(env, message) || !isAscii(env, address)) {
+        throwIllegalState(env, "The message and the address must be ASCII");
+        return nullptr;
+    }
+    std::string _message;
+    std::string _address;
+    if (!copyAscii(env, message, _message) || !copyAscii(env, address, _address)) return nullptr;
+
+    Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
+    int statusBefore = Monero::Wallet::Status_Ok;
+    std::string errorBefore;
+    wallet->statusWithErrorString(statusBefore, errorBefore);
+
+    std::string signature;
+    try {
+        signature = wallet->signMessage(_message, _address);
+    } catch (const std::exception &e) {
+        throwIllegalState(env, e.what());
+        return nullptr;
+    } catch (...) {
+        throwIllegalState(env, "wallet2 failed to sign");
+        return nullptr;
+    }
+
+    int status = Monero::Wallet::Status_Ok;
+    std::string error;
+    wallet->statusWithErrorString(status, error);
+    const bool failed = status != Monero::Wallet::Status_Ok;
+    const bool newError = failed && (status != statusBefore || error != errorBefore);
+    if (newError || signature.empty()) {
+        throwIllegalState(env, failed ? error : "wallet2 signed nothing");
+        return nullptr;
+    }
+    return env->NewStringUTF(signature.c_str());
+}
+
 //virtual bool verifySignedMessage(const std::string &message, const std::string &addres, const std::string &signature) const = 0;
+// wallet2's verify: true for a SigV1 or a SigV2 signature of message by address, in spend mode or in
+// view mode. The kit runs it only on a signature it just made, as a self-check.
+JNIEXPORT jboolean JNICALL
+Java_io_horizontalsystems_monerokit_model_Wallet_verifySignedMessageJ(JNIEnv *env, jobject instance,
+                                                            jstring message, jstring address,
+                                                            jstring signature) {
+    if (message == nullptr || address == nullptr || signature == nullptr
+        || !isAscii(env, message) || !isAscii(env, address) || !isAscii(env, signature)) {
+        return JNI_FALSE;
+    }
+    std::string _message;
+    std::string _address;
+    std::string _signature;
+    if (!copyAscii(env, message, _message) || !copyAscii(env, address, _address)
+        || !copyAscii(env, signature, _signature)) {
+        return JNI_FALSE;
+    }
+    Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
+    try {
+        return static_cast<jboolean>(wallet->verifySignedMessage(_message, _address, _signature));
+    } catch (...) {
+        return JNI_FALSE;
+    }
+}
 
 //virtual bool parse_uri(const std::string &uri, std::string &address, std::string &payment_id, uint64_t &tvAmount, std::string &tx_description, std::string &recipient_name, std::vector<std::string> &unknown_parameters, std::string &error) = 0;
 //virtual bool rescanSpent() = 0;
