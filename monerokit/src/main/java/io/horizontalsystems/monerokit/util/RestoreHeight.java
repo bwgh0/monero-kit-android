@@ -19,8 +19,11 @@ package io.horizontalsystems.monerokit.util;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
+import java.util.GregorianCalendar;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
 import java.util.concurrent.TimeUnit;
@@ -188,10 +191,29 @@ public class RestoreHeight {
         blockheight.put("2026-02-01", 3600200L);
     }
 
+    private static final TimeZone UTC = TimeZone.getTimeZone("UTC");
+
+    /**
+     * A Gregorian calendar in UTC. The table keys are Gregorian dates: a calendar from the
+     * device locale (Buddhist in th-TH, Japanese in ja-JP-u-ca-japanese) gives other years.
+     */
+    private static Calendar utcCalendar() {
+        return new GregorianCalendar(UTC, Locale.ROOT);
+    }
+
+    /**
+     * yyyy-MM-dd on a Gregorian UTC calendar with ASCII digits. A formatter in the device
+     * locale writes Persian, Arabic, Bengali (and other) digits that match no table key.
+     */
+    public static SimpleDateFormat dayFormat(String pattern) {
+        SimpleDateFormat format = new SimpleDateFormat(pattern, Locale.ROOT);
+        format.setCalendar(utcCalendar());
+        format.setLenient(false);
+        return format;
+    }
+
     public long getHeight(String date) {
-        SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd");
-        parser.setTimeZone(TimeZone.getTimeZone("UTC"));
-        parser.setLenient(false);
+        SimpleDateFormat parser = dayFormat("yyyy-MM-dd");
         try {
             return getHeight(parser.parse(date));
         } catch (ParseException ex) {
@@ -199,8 +221,17 @@ public class RestoreHeight {
         }
     }
 
+    /**
+     * The height a brand new wallet starts its scan at. Never 0: a new wallet has no history,
+     * and 0 scans the whole chain. A clock set before the newest table date gets that date's
+     * height, which is still before the wallet was made.
+     */
+    public long getHeightForNewWallet(final Date now) {
+        return Math.max(getHeight(now), Collections.max(blockheight.values()));
+    }
+
     public long getHeight(final Date date) {
-        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"));
+        Calendar cal = utcCalendar();
         cal.set(Calendar.DST_OFFSET, 0);
         cal.setTime(date);
         cal.add(Calendar.DAY_OF_MONTH, -2); // give it some leeway
@@ -212,8 +243,7 @@ public class RestoreHeight {
 
         Calendar query = (Calendar) cal.clone();
 
-        SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd");
-        formatter.setTimeZone(TimeZone.getTimeZone("UTC"));
+        SimpleDateFormat formatter = dayFormat("yyyy-MM-dd");
 
         String queryDate = formatter.format(date);
 
@@ -227,7 +257,9 @@ public class RestoreHeight {
             while (prevBc == null) {
                 cal.add(Calendar.MONTH, -1);
                 if (cal.get(Calendar.YEAR) < 2014) {
-                    throw new IllegalStateException("endless loop looking for blockheight");
+                    // No table date found. 0 is never after the true height, so a restore
+                    // misses no funds; getHeightForNewWallet keeps a new wallet off 0.
+                    return 0;
                 }
                 prevTime = cal.getTimeInMillis();
                 prevDate = formatter.format(prevTime);

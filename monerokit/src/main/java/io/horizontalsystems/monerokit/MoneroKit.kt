@@ -30,8 +30,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Calendar
+import java.util.Date
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -802,7 +801,7 @@ class MoneroKit(
         }
 
         fun restoreHeightForNewWallet(): Long {
-            return RestoreHeight.getInstance().getHeight(Calendar.getInstance().getTime())
+            return RestoreHeight.getInstance().getHeightForNewWallet(Date())
         }
 
         private fun getHeight(input: String): Long {
@@ -817,13 +816,13 @@ class MoneroKit(
             if (walletManager.networkType == NetworkType.NetworkType_Mainnet) {
                 // Try parsing as date (yyyy-MM-dd)
                 height = runCatching {
-                    SimpleDateFormat("yyyy-MM-dd").apply { isLenient = false }.parse(trimmed)?.let { restoreHeight.getHeight(it) }
+                    RestoreHeight.dayFormat("yyyy-MM-dd").parse(trimmed)?.let { restoreHeight.getHeight(it) }
                 }.getOrNull() ?: -1
 
                 // Try parsing as date (yyyyMMdd) if previous failed
                 if (height < 0 && trimmed.length == 8) {
                     height = runCatching {
-                        SimpleDateFormat("yyyyMMdd").apply { isLenient = false }.parse(trimmed)?.let { restoreHeight.getHeight(it) }
+                        RestoreHeight.dayFormat("yyyyMMdd").parse(trimmed)?.let { restoreHeight.getHeight(it) }
                     }.getOrNull() ?: -1
                 }
             }
