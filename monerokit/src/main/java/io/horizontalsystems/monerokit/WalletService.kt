@@ -430,18 +430,31 @@ class WalletService(private val context: Context, private val configuredProxy: S
         Timber.d("refresh at rest after %d ms", System.currentTimeMillis() - startedAt)
     }
 
-    fun openWallet(walletName: String, walletPassword: String): Wallet? {
+    /**
+     * Opens the wallet file [walletName] and publishes it. [walletPassword] is the `.keys` password. A
+     * file that opens only with [legacyPassword] (older builds used the empty password) is re-keyed to
+     * [walletPassword] here, before anything else uses the wallet. A failed re-key writes nothing: the
+     * wallet opens with [legacyPassword] again, and the next open tries again. Returns null when the
+     * file is missing or opens with neither password; nothing is deleted then.
+     */
+    fun openWallet(walletName: String, walletPassword: String, legacyPassword: String? = null): Wallet? {
         val path = Helper.getWalletFile(context, walletName).absolutePath
         val walletMgr = WalletManager.getInstance()
         Timber.d("WalletManager network=%s", walletMgr.networkType.name)
 
         return if (walletMgr.walletExists(path)) {
             Timber.d("open wallet %s", path)
-            val wallet = walletMgr.openWallet(path, walletPassword)
-            Timber.d("wallet opened")
-            if (!wallet.status.isOk) {
-                Timber.d("wallet status is %s", wallet.status)
-                walletMgr.close(wallet)
+            val legacy = legacyPassword?.takeIf { it != walletPassword }
+            var opened = WalletFilePassword.open(walletMgr, path, walletPassword, legacy)
+            if (opened != null && opened.withLegacyPassword && legacy != null &&
+                !WalletFilePassword.migrate(walletMgr, opened.wallet, path, walletPassword, legacy)
+            ) {
+                // The failed change may leave an error status on the wallet object: open the file again.
+                walletMgr.close(opened.wallet)
+                opened = WalletFilePassword.open(walletMgr, path, walletPassword, legacy)
+            }
+            val wallet = opened?.wallet
+            if (wallet == null) {
                 null
             } else {
                 try {

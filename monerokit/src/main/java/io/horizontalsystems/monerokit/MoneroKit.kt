@@ -84,11 +84,20 @@ class MoneroKit(
     private val seed: Seed,
     private val restoreHeight: Long,
     private val walletId: String,
+    /**
+     * The `.keys` password of this wallet's file: a secret of at least 32 characters that the caller
+     * keeps outside the wallet files. A file an older build left (empty password) is re-keyed to it.
+     */
+    private val walletPassword: String,
     private val walletService: WalletService,
     private val node: String,
     private val trustNode: Boolean,
     private val proxyAddress: String? = null
 ) : WalletService.Observer {
+
+    init {
+        require(walletPassword.length >= WalletFilePassword.MIN_LENGTH) { "The wallet file password is too short" }
+    }
 
     private val kitId = UUID.randomUUID().toString()
     private val accountIndex = 0
@@ -259,7 +268,7 @@ class MoneroKit(
             createWalletIfNotExists()
 
             walletService.setObserver(this@MoneroKit)
-            val wallet = walletService.openWallet(walletId, "")
+            val wallet = walletService.openWallet(walletId, walletPassword, WalletFilePassword.LEGACY)
             if (wallet == null) {
                 _syncStateFlow.update { SyncState.NotSynced(SyncError.InvalidNode("Invalid wallet")) }
                 return false
@@ -550,7 +559,6 @@ class MoneroKit(
         }
 
         val newWalletFile = File(walletFolder, walletId)
-        val walletPassword = ""
         // An unknown height is -1, which JNI hands wallet2 as 2^64 - 1: a wallet that never scans a block.
         // 0 scans from the start.
         val creationHeight = restoreHeight.coerceAtLeast(0)
@@ -737,11 +745,12 @@ class MoneroKit(
             seed: Seed.Bip39,
             restoreDateOrHeight: String,
             walletId: String,
+            walletPassword: String,
             node: String,
             trustNode: Boolean,
             proxyAddress: String? = null
         ): MoneroKit {
-            return getInstance(context, seed.toElectrum(), restoreDateOrHeight, walletId, node, trustNode, proxyAddress)
+            return getInstance(context, seed.toElectrum(), restoreDateOrHeight, walletId, walletPassword, node, trustNode, proxyAddress)
         }
 
         fun getInstance(
@@ -749,6 +758,7 @@ class MoneroKit(
             seed: Seed,
             restoreDateOrHeight: String,
             walletId: String,
+            walletPassword: String,
             node: String,
             trustNode: Boolean,
             proxyAddress: String? = null
@@ -760,7 +770,19 @@ class MoneroKit(
 
             NetCipherHelper.createInstance(context)
 
-            return MoneroKit(context, kitSeed, restoreHeight, walletId, walletService, node, trustNode, proxyAddress)
+            return MoneroKit(context, kitSeed, restoreHeight, walletId, walletPassword, walletService, node, trustNode, proxyAddress)
+        }
+
+        /** The `.keys` file of the wallet [walletId] (it holds the private spend key). */
+        fun keysFile(context: Context, walletId: String): File = File(Helper.getWalletRoot(context), "$walletId.keys")
+
+        /**
+         * True when the `.keys` file of [walletId] opens with the password of older builds (the empty
+         * password): a file that start() re-keys to the caller's password. Reads the file; call off Main.
+         */
+        fun opensWithLegacyPassword(context: Context, walletId: String): Boolean {
+            val keys = keysFile(context, walletId)
+            return keys.isFile && WalletManager.getInstance().verifyWalletPassword(keys.absolutePath, WalletFilePassword.LEGACY, true)
         }
 
         fun validateAddress(address: String) {
