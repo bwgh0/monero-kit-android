@@ -1,0 +1,70 @@
+From aaf2682d3bfb247033f36136a3d59847a980e000 Mon Sep 17 00:00:00 2001
+From: MoneroOne <claude@inbox.vin>
+Date: Wed, 9 Sep 2026 19:13:01 -0400
+Subject: [PATCH] Dockerfiles: pin debian:bullseye apt to snapshot.debian.org
+
+bullseye reached end of LTS: deb.debian.org serves an expired
+bullseye-security Release file and its pool packages return 404, and
+archive.debian.org has no bullseye-security yet, so its main suite
+cannot satisfy the newer libc6 / perl-base already in the base image.
+Cold layers therefore fail apt-get update / install (the arm64 image
+only built from cache). Keep the same base image and pin both suites
+to one snapshot.debian.org date, with the Valid-Until check off.
+---
+ external-libs/android32.Dockerfile     | 2 +-
+ external-libs/android32_x86.Dockerfile | 2 +-
+ external-libs/android64.Dockerfile     | 2 +-
+ external-libs/android64_x86.Dockerfile | 2 +-
+ 4 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/external-libs/android32.Dockerfile b/external-libs/android32.Dockerfile
+index 0e31085..cd824a4 100644
+--- a/external-libs/android32.Dockerfile
++++ b/external-libs/android32.Dockerfile
+@@ -1,6 +1,6 @@
+ FROM debian:bullseye
+ 
+-RUN set -x && apt-get update && apt-get install -y unzip automake build-essential curl file pkg-config git python3 python-is-python3 libtool libtinfo5 bison
++RUN set -x && printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260901T000000Z bullseye main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20260901T000000Z bullseye-security main\n' > /etc/apt/sources.list && apt-get -o Acquire::Check-Valid-Until=false update && apt-get install -y unzip automake build-essential curl file pkg-config git python3 python-is-python3 libtool libtinfo5 bison
+ 
+ WORKDIR /opt/android
+ ## INSTALL ANDROID SDK
+diff --git a/external-libs/android32_x86.Dockerfile b/external-libs/android32_x86.Dockerfile
+index e7129b1..df1fe2f 100644
+--- a/external-libs/android32_x86.Dockerfile
++++ b/external-libs/android32_x86.Dockerfile
+@@ -1,6 +1,6 @@
+ FROM debian:stable
+ 
+-RUN set -x && apt-get update && apt-get install -y unzip automake build-essential curl file pkg-config git python3 python-is-python3 libtool libtinfo5
++RUN set -x && printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260901T000000Z bullseye main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20260901T000000Z bullseye-security main\n' > /etc/apt/sources.list && apt-get -o Acquire::Check-Valid-Until=false update && apt-get install -y unzip automake build-essential curl file pkg-config git python3 python-is-python3 libtool libtinfo5
+ 
+ WORKDIR /opt/android
+ ## INSTALL ANDROID SDK
+diff --git a/external-libs/android64.Dockerfile b/external-libs/android64.Dockerfile
+index ce15a70..56c0dbd 100644
+--- a/external-libs/android64.Dockerfile
++++ b/external-libs/android64.Dockerfile
+@@ -1,6 +1,6 @@
+ FROM debian:bullseye
+ 
+-RUN set -x && apt-get update && apt-get install -y unzip automake build-essential curl file pkg-config git python3 python-is-python3 libtool libtinfo5 bison
++RUN set -x && printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260901T000000Z bullseye main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20260901T000000Z bullseye-security main\n' > /etc/apt/sources.list && apt-get -o Acquire::Check-Valid-Until=false update && apt-get install -y unzip automake build-essential curl file pkg-config git python3 python-is-python3 libtool libtinfo5 bison
+ 
+ WORKDIR /opt/android
+ ## INSTALL ANDROID SDK
+diff --git a/external-libs/android64_x86.Dockerfile b/external-libs/android64_x86.Dockerfile
+index 08a9976..b1d26ec 100644
+--- a/external-libs/android64_x86.Dockerfile
++++ b/external-libs/android64_x86.Dockerfile
+@@ -1,6 +1,6 @@
+ FROM debian:bullseye
+ 
+-RUN set -x && apt-get update && apt-get install -y unzip automake build-essential curl file pkg-config git python3 python-is-python3 libtool libtinfo5 bison
++RUN set -x && printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260901T000000Z bullseye main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20260901T000000Z bullseye-security main\n' > /etc/apt/sources.list && apt-get -o Acquire::Check-Valid-Until=false update && apt-get install -y unzip automake build-essential curl file pkg-config git python3 python-is-python3 libtool libtinfo5 bison
+ 
+ WORKDIR /opt/android
+ ## INSTALL ANDROID SDK
+-- 
+2.50.1 (Apple Git-155)
+

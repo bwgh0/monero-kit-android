@@ -1,0 +1,41 @@
+From 4cfce9ab7bb7bc1ee2f682aca9419dd44684f5fc Mon Sep 17 00:00:00 2001
+From: MoneroOne <claude@inbox.vin>
+Date: Wed, 9 Sep 2026 19:10:57 -0400
+Subject: [PATCH 7/8] Add armv7 and x86_64 wallet_api-trezor Makefile targets
+
+Same as the armv8 trezor target: USE_DEVICE_TREZOR=ON,
+USE_DEVICE_TREZOR_LIBUSB=OFF and explicit Protobuf paths from the
+TREZOR_PROTOC / TREZOR_PROTOBUF_LIB / TREZOR_PROTOBUF_INC env vars.
+---
+ Makefile | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/Makefile b/Makefile
+index ab9529694..919f41d5d 100644
+--- a/Makefile
++++ b/Makefile
+@@ -134,6 +134,10 @@ release-static-android-armv7-wallet_api:
+ 	mkdir -p $(builddir)/release
+ 	cd $(builddir)/release && CC=arm-linux-androideabi-clang CXX=arm-linux-androideabi-clang++ cmake -D MONERUJO=ON -D USE_DEVICE_TREZOR=OFF -D BUILD_GUI_DEPS=1 -D BUILD_TESTS=OFF -D ARCH="armv7-a" -D STATIC=ON -D BUILD_64=OFF -D CMAKE_BUILD_TYPE=release -D ANDROID=true -D BUILD_TAG="android-armv7" -D CMAKE_SYSTEM_NAME="Android" -D CMAKE_ANDROID_STANDALONE_TOOLCHAIN="${ANDROID_STANDALONE_TOOLCHAIN_PATH}" -D CMAKE_ANDROID_ARM_MODE=ON -D CMAKE_ANDROID_ARCH_ABI="armeabi-v7a" -D NO_AES=true ../.. && $(MAKE) wallet_api
+ 
++release-static-android-armv7-wallet_api-trezor:
++	mkdir -p $(builddir)/release
++	cd $(builddir)/release && CC=arm-linux-androideabi-clang CXX=arm-linux-androideabi-clang++ cmake -D MONERUJO=ON -D USE_DEVICE_TREZOR=ON -D USE_DEVICE_TREZOR_LIBUSB=OFF -D Protobuf_PROTOC_EXECUTABLE="${TREZOR_PROTOC}" -D Protobuf_LIBRARY="${TREZOR_PROTOBUF_LIB}" -D Protobuf_INCLUDE_DIR="${TREZOR_PROTOBUF_INC}" -D BUILD_GUI_DEPS=1 -D BUILD_TESTS=OFF -D ARCH="armv7-a" -D STATIC=ON -D BUILD_64=OFF -D CMAKE_BUILD_TYPE=release -D ANDROID=true -D BUILD_TAG="android-armv7" -D CMAKE_SYSTEM_NAME="Android" -D CMAKE_ANDROID_STANDALONE_TOOLCHAIN="${ANDROID_STANDALONE_TOOLCHAIN_PATH}" -D CMAKE_ANDROID_ARM_MODE=ON -D CMAKE_ANDROID_ARCH_ABI="armeabi-v7a" -D NO_AES=true ../.. && $(MAKE) wallet_api
++
+ release-static-android-armv8-wallet_api:
+ 	mkdir -p $(builddir)/release
+ 	cd $(builddir)/release && CC=aarch64-linux-android-clang CXX=aarch64-linux-android-clang++ cmake -D MONERUJO=ON -D USE_DEVICE_TREZOR=OFF -D BUILD_GUI_DEPS=1 -D BUILD_TESTS=OFF -D ARCH="armv8-a" -D STATIC=ON -D BUILD_64=ON -D CMAKE_BUILD_TYPE=release -D ANDROID=true -D BUILD_TAG="android-armv8" -D CMAKE_SYSTEM_NAME="Android" -D CMAKE_ANDROID_STANDALONE_TOOLCHAIN="${ANDROID_STANDALONE_TOOLCHAIN_PATH}" -D CMAKE_ANDROID_ARCH_ABI="arm64-v8a" ../.. && $(MAKE) wallet_api
+@@ -146,6 +150,10 @@ release-static-android-x86_64-wallet_api:
+ 	mkdir -p $(builddir)/release
+ 	cd $(builddir)/release && CC=x86_64-linux-android-clang CXX=x86_64-linux-android-clang++ cmake -D MONERUJO=ON -D USE_DEVICE_TREZOR=OFF -D BUILD_GUI_DEPS=1 -D BUILD_TESTS=OFF -D ARCH="x86-64" -D STATIC=ON -D BUILD_64=ON -D CMAKE_BUILD_TYPE=release -D ANDROID=true -D BUILD_TAG="android-x86_64" -D CMAKE_SYSTEM_NAME="Android" -D CMAKE_ANDROID_STANDALONE_TOOLCHAIN="${ANDROID_STANDALONE_TOOLCHAIN_PATH}" -D CMAKE_ANDROID_ARCH_ABI="x86_64" ../.. && $(MAKE) wallet_api
+ 
++release-static-android-x86_64-wallet_api-trezor:
++	mkdir -p $(builddir)/release
++	cd $(builddir)/release && CC=x86_64-linux-android-clang CXX=x86_64-linux-android-clang++ cmake -D MONERUJO=ON -D USE_DEVICE_TREZOR=ON -D USE_DEVICE_TREZOR_LIBUSB=OFF -D Protobuf_PROTOC_EXECUTABLE="${TREZOR_PROTOC}" -D Protobuf_LIBRARY="${TREZOR_PROTOBUF_LIB}" -D Protobuf_INCLUDE_DIR="${TREZOR_PROTOBUF_INC}" -D BUILD_GUI_DEPS=1 -D BUILD_TESTS=OFF -D ARCH="x86-64" -D STATIC=ON -D BUILD_64=ON -D CMAKE_BUILD_TYPE=release -D ANDROID=true -D BUILD_TAG="android-x86_64" -D CMAKE_SYSTEM_NAME="Android" -D CMAKE_ANDROID_STANDALONE_TOOLCHAIN="${ANDROID_STANDALONE_TOOLCHAIN_PATH}" -D CMAKE_ANDROID_ARCH_ABI="x86_64" ../.. && $(MAKE) wallet_api
++
+ release-static-linux-armv8:
+ 	mkdir -p $(builddir)/release
+ 	cd $(builddir)/release && cmake -D BUILD_TESTS=OFF -D ARCH="armv8-a" -D STATIC=ON -D BUILD_64=ON -D CMAKE_BUILD_TYPE=Release -D BUILD_TAG="linux-armv8" $(topdir) && $(MAKE)
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,139 @@
+From 57bebf965bd0d0872d783e58c0f0b4a730f580ce Mon Sep 17 00:00:00 2001
+From: MoneroOne <claude@inbox.vin>
+Date: Wed, 9 Sep 2026 19:25:51 -0400
+Subject: [PATCH] android32/android64_x86/android32_x86: zlib GitHub release
+ URL, pin dep checkouts to hashes
+
+Same fixes android64 already carries: zlib.net serves a redirect page
+for the tarball (use the GitHub release asset), and the sodium /
+libexpat / libunbound tags moved, so check out the pinned hashes
+instead of verifying the tag's HEAD.
+---
+ external-libs/android32.Dockerfile     | 8 ++++----
+ external-libs/android32_x86.Dockerfile | 8 ++++----
+ external-libs/android64_x86.Dockerfile | 8 ++++----
+ 3 files changed, 12 insertions(+), 12 deletions(-)
+
+diff --git a/external-libs/android32.Dockerfile b/external-libs/android32.Dockerfile
+index cd824a4..af7521a 100644
+--- a/external-libs/android32.Dockerfile
++++ b/external-libs/android32.Dockerfile
+@@ -83,7 +83,7 @@ RUN set -x \
+ ENV ZLIB_VERSION=1.3.1
+ ENV ZLIB_HASH=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+ RUN set -x \
+-    && curl -O https://zlib.net/zlib-${ZLIB_VERSION}.tar.gz \
++    && curl -LO https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz \
+     && echo "${ZLIB_HASH}  zlib-${ZLIB_VERSION}.tar.gz" | sha256sum -c \
+     && tar -xzf zlib-${ZLIB_VERSION}.tar.gz \
+     && rm zlib-${ZLIB_VERSION}.tar.gz \
+@@ -129,7 +129,7 @@ ARG SODIUM_HASH=4f5e89fa84ce1d178a6765b8b46f2b6f91216677
+ RUN set -x \
+     && git clone https://github.com/jedisct1/libsodium.git -b ${SODIUM_VERSION} \
+     && cd libsodium \
+-    && test `git rev-parse HEAD` = ${SODIUM_HASH} || exit 1 \
++    && git checkout ${SODIUM_HASH} \
+     && ./autogen.sh \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=arm-linux-androideabi --enable-static --disable-shared \
+     && make  -j${NPROC} \
+@@ -141,7 +141,7 @@ ARG LIBEXPAT_HASH=3bab6c09bbe8bf42d84b81563ddbcf4cca4be838
+ RUN set -x \
+     && git clone https://github.com/libexpat/libexpat.git -b ${LIBEXPAT_VERSION} \
+     && cd libexpat/expat \
+-    && test `git rev-parse HEAD` = ${LIBEXPAT_HASH} || exit 1 \
++    && git checkout ${LIBEXPAT_HASH} \
+     && ./buildconf.sh \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=arm-linux-androideabi --enable-static --disable-shared \
+     && make  -j${NPROC} \
+@@ -153,7 +153,7 @@ ARG LIBUNBOUND_HASH=903538c76e1d8eb30d0814bb55c3ef1ea28164e8
+ RUN git clone https://github.com/NLnetLabs/unbound.git -b ${LIBUNBOUND_VERSION}
+ RUN set -x \
+     && cd unbound \
+-    && test `git rev-parse HEAD` = ${LIBUNBOUND_HASH} || exit 1 \
++    && git checkout ${LIBUNBOUND_HASH} \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=arm-linux-androideabi --enable-static --disable-shared --disable-flto --with-ssl=${PREFIX} --with-libexpat=${PREFIX} \
+     && make  -j${NPROC} \
+     && make install
+diff --git a/external-libs/android32_x86.Dockerfile b/external-libs/android32_x86.Dockerfile
+index df1fe2f..f6a0cb3 100644
+--- a/external-libs/android32_x86.Dockerfile
++++ b/external-libs/android32_x86.Dockerfile
+@@ -83,7 +83,7 @@ RUN set -x \
+ ENV ZLIB_VERSION 1.3.1
+ ENV ZLIB_HASH 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+ RUN set -x \
+-    && curl -O https://zlib.net/zlib-${ZLIB_VERSION}.tar.gz \
++    && curl -LO https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz \
+     && echo "${ZLIB_HASH}  zlib-${ZLIB_VERSION}.tar.gz" | sha256sum -c \
+     && tar -xzf zlib-${ZLIB_VERSION}.tar.gz \
+     && rm zlib-${ZLIB_VERSION}.tar.gz \
+@@ -129,7 +129,7 @@ ARG SODIUM_HASH=4f5e89fa84ce1d178a6765b8b46f2b6f91216677
+ RUN set -x \
+     && git clone https://github.com/jedisct1/libsodium.git -b ${SODIUM_VERSION} \
+     && cd libsodium \
+-    && test `git rev-parse HEAD` = ${SODIUM_HASH} || exit 1 \
++    && git checkout ${SODIUM_HASH} \
+     && ./autogen.sh \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=x86-linux-android --enable-static --disable-shared \
+     && make  -j${NPROC} \
+@@ -141,7 +141,7 @@ ARG LIBEXPAT_HASH=3bab6c09bbe8bf42d84b81563ddbcf4cca4be838
+ RUN set -x \
+     && git clone https://github.com/libexpat/libexpat.git -b ${LIBEXPAT_VERSION} \
+     && cd libexpat/expat \
+-    && test `git rev-parse HEAD` = ${LIBEXPAT_HASH} || exit 1 \
++    && git checkout ${LIBEXPAT_HASH} \
+     && ./buildconf.sh \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=x86-linux-android --enable-static --disable-shared \
+     && make  -j${NPROC} \
+@@ -153,7 +153,7 @@ ARG LIBUNBOUND_HASH=903538c76e1d8eb30d0814bb55c3ef1ea28164e8
+ RUN git clone https://github.com/NLnetLabs/unbound.git -b ${LIBUNBOUND_VERSION}
+ RUN set -x \
+     && cd unbound \
+-    && test `git rev-parse HEAD` = ${LIBUNBOUND_HASH} || exit 1 \
++    && git checkout ${LIBUNBOUND_HASH} \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=x86-linux-android --enable-static --disable-shared --disable-flto --with-ssl=${PREFIX} --with-libexpat=${PREFIX} \
+     && make  -j${NPROC} \
+     && make install
+diff --git a/external-libs/android64_x86.Dockerfile b/external-libs/android64_x86.Dockerfile
+index b1d26ec..6bd01b1 100644
+--- a/external-libs/android64_x86.Dockerfile
++++ b/external-libs/android64_x86.Dockerfile
+@@ -84,7 +84,7 @@ RUN set -x \
+ ENV ZLIB_VERSION=1.3.1
+ ENV ZLIB_HASH=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+ RUN set -x \
+-    && curl -O https://zlib.net/zlib-${ZLIB_VERSION}.tar.gz \
++    && curl -LO https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz \
+     && echo "${ZLIB_HASH}  zlib-${ZLIB_VERSION}.tar.gz" | sha256sum -c \
+     && tar -xzf zlib-${ZLIB_VERSION}.tar.gz \
+     && rm zlib-${ZLIB_VERSION}.tar.gz \
+@@ -130,7 +130,7 @@ ARG SODIUM_HASH=4f5e89fa84ce1d178a6765b8b46f2b6f91216677
+ RUN set -x \
+     && git clone https://github.com/jedisct1/libsodium.git -b ${SODIUM_VERSION} \
+     && cd libsodium \
+-    && test `git rev-parse HEAD` = ${SODIUM_HASH} || exit 1 \
++    && git checkout ${SODIUM_HASH} \
+     && ./autogen.sh \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=x86_64-linux-android --enable-static --disable-shared \
+     && make  -j${NPROC} \
+@@ -142,7 +142,7 @@ ARG LIBEXPAT_HASH=3bab6c09bbe8bf42d84b81563ddbcf4cca4be838
+ RUN set -x \
+     && git clone https://github.com/libexpat/libexpat.git -b ${LIBEXPAT_VERSION} \
+     && cd libexpat/expat \
+-    && test `git rev-parse HEAD` = ${LIBEXPAT_HASH} || exit 1 \
++    && git checkout ${LIBEXPAT_HASH} \
+     && ./buildconf.sh \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=x86_64-linux-android --enable-static --disable-shared \
+     && make  -j${NPROC} \
+@@ -154,7 +154,7 @@ ARG LIBUNBOUND_HASH=903538c76e1d8eb30d0814bb55c3ef1ea28164e8
+ RUN git clone https://github.com/NLnetLabs/unbound.git -b ${LIBUNBOUND_VERSION}
+ RUN set -x \
+     && cd unbound \
+-    && test `git rev-parse HEAD` = ${LIBUNBOUND_HASH} || exit 1 \
++    && git checkout ${LIBUNBOUND_HASH} \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=x86_64-linux-android --enable-static --disable-shared --disable-flto --with-ssl=${PREFIX} --with-libexpat=${PREFIX} \
+     && make  -j${NPROC} \
+     && make install
+-- 
+2.50.1 (Apple Git-155)
+

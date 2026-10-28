@@ -9,3 +9,6 @@
 .cxx
 local.properties
 /external-libs/monero/
+
+# native build trees (huge)
+native-build/

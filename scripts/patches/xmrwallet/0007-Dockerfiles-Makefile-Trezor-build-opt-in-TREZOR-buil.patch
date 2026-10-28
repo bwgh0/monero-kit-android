@@ -1,0 +1,148 @@
+From 551f457c985125a4d7869ed6764a86938342d315 Mon Sep 17 00:00:00 2001
+From: Joe <github@inbox.vin>
+Date: Wed, 28 Oct 2026 00:36:13 -0400
+Subject: [PATCH] Dockerfiles + Makefile: Trezor build opt-in (TREZOR build
+ arg, default OFF)
+
+TREZOR=ON keeps the -trezor make targets (protobuf 3.6.1 stage stays in
+the image, so the dependency layers do not change and stay cached).
+TREZOR=OFF (default) builds the plain release-static-android-*-wallet_api
+targets, which match the non-Trezor libs the kit shipped before.
+---
+ external-libs/Makefile                 | 9 +++++----
+ external-libs/android32.Dockerfile     | 7 ++++++-
+ external-libs/android64.Dockerfile     | 7 ++++++-
+ external-libs/android64_x86.Dockerfile | 7 ++++++-
+ 4 files changed, 23 insertions(+), 7 deletions(-)
+
+diff --git a/external-libs/Makefile b/external-libs/Makefile
+index da2e90d..4fb41ca 100644
+--- a/external-libs/Makefile
++++ b/external-libs/Makefile
+@@ -1,5 +1,6 @@
+ FLAVOUR = monero
+ NPROC=2
++TREZOR ?= OFF
+ 
+ all: arm64-v8a armeabi-v7a x86_64 include/wallet2_api.h VERSION
+ debug: arm64-v8a armeabi-v7a include/wallet2_api.h VERSION
+@@ -8,7 +9,7 @@ mobile: arm64-v8a include/wallet2_api.h VERSION
+ arm64-v8a: $(FLAVOUR) android64.Dockerfile
+ 	-rm -rf arm64-v8a
+ 	-docker container rm $(FLAVOUR)-android-arm64 -f
+-	docker build --platform linux/amd64 -f android64.Dockerfile -t $(FLAVOUR)-android-arm64 $(FLAVOUR) --build-arg NPROC=$(NPROC)
++	docker build --platform linux/amd64 -f android64.Dockerfile -t $(FLAVOUR)-android-arm64 $(FLAVOUR) --build-arg NPROC=$(NPROC) --build-arg TREZOR=$(TREZOR)
+ 	docker create -it --name $(FLAVOUR)-android-arm64 $(FLAVOUR)-android-arm64 bash
+ 	docker cp $(FLAVOUR)-android-arm64:/opt/android/prefix/lib/. arm64-v8a/
+ 	docker cp $(FLAVOUR)-android-arm64:/src/build/release/lib/. arm64-v8a/$(FLAVOUR)
+@@ -16,7 +17,7 @@ arm64-v8a: $(FLAVOUR) android64.Dockerfile
+ armeabi-v7a: $(FLAVOUR) android32.Dockerfile
+ 	-rm -rf armeabi-v7a
+ 	-docker container rm $(FLAVOUR)-android-arm32 -f
+-	docker build --platform linux/amd64 -f android32.Dockerfile -t $(FLAVOUR)-android-arm32 $(FLAVOUR) --build-arg NPROC=$(NPROC)
++	docker build --platform linux/amd64 -f android32.Dockerfile -t $(FLAVOUR)-android-arm32 $(FLAVOUR) --build-arg NPROC=$(NPROC) --build-arg TREZOR=$(TREZOR)
+ 	docker create -it --name $(FLAVOUR)-android-arm32 $(FLAVOUR)-android-arm32 bash
+ 	docker cp $(FLAVOUR)-android-arm32:/opt/android/prefix/lib/. armeabi-v7a
+ 	docker cp $(FLAVOUR)-android-arm32:/src/build/release/lib/. armeabi-v7a/$(FLAVOUR)
+@@ -24,7 +25,7 @@ armeabi-v7a: $(FLAVOUR) android32.Dockerfile
+ x86_64: $(FLAVOUR) android64_x86.Dockerfile
+ 	-rm -rf x86_64
+ 	-docker container rm $(FLAVOUR)-android-x86_64 -f
+-	docker build --platform linux/amd64 -f android64_x86.Dockerfile -t $(FLAVOUR)-android-x86_64 $(FLAVOUR) --build-arg NPROC=$(NPROC)
++	docker build --platform linux/amd64 -f android64_x86.Dockerfile -t $(FLAVOUR)-android-x86_64 $(FLAVOUR) --build-arg NPROC=$(NPROC) --build-arg TREZOR=$(TREZOR)
+ 	docker create -it --name $(FLAVOUR)-android-x86_64 $(FLAVOUR)-android-x86_64 bash
+ 	docker cp $(FLAVOUR)-android-x86_64:/opt/android/prefix/lib/. x86_64
+ 	docker cp $(FLAVOUR)-android-x86_64:/src/build/release/lib/. x86_64/$(FLAVOUR)
+@@ -32,7 +33,7 @@ x86_64: $(FLAVOUR) android64_x86.Dockerfile
+ x86: $(FLAVOUR) android32_x86.Dockerfile
+ 	-rm -rf x86
+ 	-docker container rm $(FLAVOUR)-android-x86 -f
+-	docker build --platform linux/amd64 -f android32_x86.Dockerfile -t $(FLAVOUR)-android-x86 $(FLAVOUR) --build-arg NPROC=$(NPROC)
++	docker build --platform linux/amd64 -f android32_x86.Dockerfile -t $(FLAVOUR)-android-x86 $(FLAVOUR) --build-arg NPROC=$(NPROC) --build-arg TREZOR=$(TREZOR)
+ 	docker create -it --name $(FLAVOUR)-android-x86 $(FLAVOUR)-android-x86 bash
+ 	docker cp $(FLAVOUR)-android-x86:/opt/android/prefix/lib/. x86
+ 	docker cp $(FLAVOUR)-android-x86:/src/build/release/lib/. x86/$(FLAVOUR)
+diff --git a/external-libs/android32.Dockerfile b/external-libs/android32.Dockerfile
+index af7521a..5a76140 100644
+--- a/external-libs/android32.Dockerfile
++++ b/external-libs/android32.Dockerfile
+@@ -184,8 +184,13 @@ RUN set -x \
+     && test -f ${PREFIX}/lib/libprotobuf.a
+ 
+ COPY . /src
++# Trezor support is opt-in: TREZOR=ON selects the -trezor make target
++# (protobuf stage above). The default OFF build matches the non-Trezor
++# libs the kit shipped before (stub libdevice_trezor.a).
++ARG TREZOR=OFF
+ RUN set -x \
+     && cd /src \
++    && if [ "${TREZOR}" = "ON" ]; then TREZOR_SUFFIX=-trezor; else TREZOR_SUFFIX=; fi \
+     && CMAKE_INCLUDE_PATH="${PREFIX}/include" \
+        CMAKE_LIBRARY_PATH="${PREFIX}/lib" \
+        ANDROID_STANDALONE_TOOLCHAIN_PATH=${TOOLCHAIN_DIR} \
+@@ -193,7 +198,7 @@ RUN set -x \
+        TREZOR_PROTOC=${HOST_PROTOBUF_PREFIX}/bin/protoc \
+        TREZOR_PROTOBUF_LIB=${PREFIX}/lib/libprotobuf.a \
+        TREZOR_PROTOBUF_INC=${PREFIX}/include \
+-       PATH=${HOST_PATH} make release-static-android-armv7-wallet_api-trezor -j${NPROC}
++       PATH=${HOST_PATH} make release-static-android-armv7-wallet_api${TREZOR_SUFFIX} -j${NPROC}
+ 
+ RUN set -x \
+     && cd /src/build/release \
+diff --git a/external-libs/android64.Dockerfile b/external-libs/android64.Dockerfile
+index 56c0dbd..0c7b4e9 100644
+--- a/external-libs/android64.Dockerfile
++++ b/external-libs/android64.Dockerfile
+@@ -186,8 +186,13 @@ RUN set -x \
+     && test -f ${PREFIX}/lib/libprotobuf.a
+ 
+ COPY . /src
++# Trezor support is opt-in: TREZOR=ON selects the -trezor make target
++# (protobuf stage above). The default OFF build matches the non-Trezor
++# libs the kit shipped before (stub libdevice_trezor.a).
++ARG TREZOR=OFF
+ RUN set -x \
+     && cd /src \
++    && if [ "${TREZOR}" = "ON" ]; then TREZOR_SUFFIX=-trezor; else TREZOR_SUFFIX=; fi \
+     && CMAKE_INCLUDE_PATH="${PREFIX}/include" \
+        CMAKE_LIBRARY_PATH="${PREFIX}/lib" \
+        ANDROID_STANDALONE_TOOLCHAIN_PATH=${TOOLCHAIN_DIR} \
+@@ -195,7 +200,7 @@ RUN set -x \
+        TREZOR_PROTOC=${HOST_PROTOBUF_PREFIX}/bin/protoc \
+        TREZOR_PROTOBUF_LIB=${PREFIX}/lib/libprotobuf.a \
+        TREZOR_PROTOBUF_INC=${PREFIX}/include \
+-       PATH=${HOST_PATH} make release-static-android-armv8-wallet_api-trezor -j${NPROC}
++       PATH=${HOST_PATH} make release-static-android-armv8-wallet_api${TREZOR_SUFFIX} -j${NPROC}
+ 
+ RUN set -x \
+     && cd /src/build/release \
+diff --git a/external-libs/android64_x86.Dockerfile b/external-libs/android64_x86.Dockerfile
+index 6bd01b1..5d42343 100644
+--- a/external-libs/android64_x86.Dockerfile
++++ b/external-libs/android64_x86.Dockerfile
+@@ -185,8 +185,13 @@ RUN set -x \
+     && test -f ${PREFIX}/lib/libprotobuf.a
+ 
+ COPY . /src
++# Trezor support is opt-in: TREZOR=ON selects the -trezor make target
++# (protobuf stage above). The default OFF build matches the non-Trezor
++# libs the kit shipped before (stub libdevice_trezor.a).
++ARG TREZOR=OFF
+ RUN set -x \
+     && cd /src \
++    && if [ "${TREZOR}" = "ON" ]; then TREZOR_SUFFIX=-trezor; else TREZOR_SUFFIX=; fi \
+     && CMAKE_INCLUDE_PATH="${PREFIX}/include" \
+        CMAKE_LIBRARY_PATH="${PREFIX}/lib" \
+        ANDROID_STANDALONE_TOOLCHAIN_PATH=${TOOLCHAIN_DIR} \
+@@ -194,7 +199,7 @@ RUN set -x \
+        TREZOR_PROTOC=${HOST_PROTOBUF_PREFIX}/bin/protoc \
+        TREZOR_PROTOBUF_LIB=${PREFIX}/lib/libprotobuf.a \
+        TREZOR_PROTOBUF_INC=${PREFIX}/include \
+-       PATH=${HOST_PATH} make release-static-android-x86_64-wallet_api-trezor -j${NPROC}
++       PATH=${HOST_PATH} make release-static-android-x86_64-wallet_api${TREZOR_SUFFIX} -j${NPROC}
+ 
+ RUN set -x \
+     && cd /src/build/release \
+-- 
+2.54.0 (Apple Git-157)
+

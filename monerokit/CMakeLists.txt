@@ -177,6 +177,22 @@ add_library(wallet-crypto STATIC IMPORTED)
 set_target_properties(wallet-crypto PROPERTIES IMPORTED_LOCATION
         ${EXTERNAL_LIBS_DIR}/${ANDROID_ABI}/monero/libwallet-crypto.a)
 
+############
+# Protobuf (required by device_trezor; present only for ABIs rebuilt
+# with USE_DEVICE_TREZOR=ON — see scripts/build_android_trezor.sh)
+############
+
+if(EXISTS ${EXTERNAL_LIBS_DIR}/${ANDROID_ABI}/libprotobuf.a)
+    add_library(protobuf STATIC IMPORTED)
+    set_target_properties(protobuf PROPERTIES IMPORTED_LOCATION
+            ${EXTERNAL_LIBS_DIR}/${ANDROID_ABI}/libprotobuf.a)
+    set(TREZOR_LIBS "protobuf")
+    message(STATUS "Trezor protobuf found for ${ANDROID_ABI}")
+else()
+    set(TREZOR_LIBS "")
+    message(STATUS "No libprotobuf.a for ${ANDROID_ABI} - device_trezor is a stub for this ABI")
+endif()
+
 add_library(cryptonote_format_utils_basic STATIC IMPORTED)
 set_target_properties(cryptonote_format_utils_basic PROPERTIES IMPORTED_LOCATION
         ${EXTERNAL_LIBS_DIR}/${ANDROID_ABI}/monero/libcryptonote_format_utils_basic.a)
@@ -219,6 +235,7 @@ target_link_libraries(  monerujo
                         checkpoints
                         device
                         device_trezor
+                        ${TREZOR_LIBS}
                         multisig
                         version
                         randomx

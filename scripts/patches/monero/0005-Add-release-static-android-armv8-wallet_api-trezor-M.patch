@@ -1,0 +1,32 @@
+From 8249ba228152a7cf50e1017aa6078257f1a95cb7 Mon Sep 17 00:00:00 2001
+From: MoneroOne <claude@inbox.vin>
+Date: Thu, 30 Jul 2026 00:21:05 -0400
+Subject: [PATCH 5/8] Add release-static-android-armv8-wallet_api-trezor
+ Makefile target
+
+Same as release-static-android-armv8-wallet_api but with
+USE_DEVICE_TREZOR=ON, USE_DEVICE_TREZOR_LIBUSB=OFF and explicit
+Protobuf paths (TREZOR_PROTOC / TREZOR_PROTOBUF_LIB / TREZOR_PROTOBUF_INC
+env vars) for the cross-compiled protobuf 3.6.1.
+---
+ Makefile | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/Makefile b/Makefile
+index eeb28cf6d..ab9529694 100644
+--- a/Makefile
++++ b/Makefile
+@@ -138,6 +138,10 @@ release-static-android-armv8-wallet_api:
+ 	mkdir -p $(builddir)/release
+ 	cd $(builddir)/release && CC=aarch64-linux-android-clang CXX=aarch64-linux-android-clang++ cmake -D MONERUJO=ON -D USE_DEVICE_TREZOR=OFF -D BUILD_GUI_DEPS=1 -D BUILD_TESTS=OFF -D ARCH="armv8-a" -D STATIC=ON -D BUILD_64=ON -D CMAKE_BUILD_TYPE=release -D ANDROID=true -D BUILD_TAG="android-armv8" -D CMAKE_SYSTEM_NAME="Android" -D CMAKE_ANDROID_STANDALONE_TOOLCHAIN="${ANDROID_STANDALONE_TOOLCHAIN_PATH}" -D CMAKE_ANDROID_ARCH_ABI="arm64-v8a" ../.. && $(MAKE) wallet_api
+ 
++release-static-android-armv8-wallet_api-trezor:
++	mkdir -p $(builddir)/release
++	cd $(builddir)/release && CC=aarch64-linux-android-clang CXX=aarch64-linux-android-clang++ cmake -D MONERUJO=ON -D USE_DEVICE_TREZOR=ON -D USE_DEVICE_TREZOR_LIBUSB=OFF -D Protobuf_PROTOC_EXECUTABLE="${TREZOR_PROTOC}" -D Protobuf_LIBRARY="${TREZOR_PROTOBUF_LIB}" -D Protobuf_INCLUDE_DIR="${TREZOR_PROTOBUF_INC}" -D BUILD_GUI_DEPS=1 -D BUILD_TESTS=OFF -D ARCH="armv8-a" -D STATIC=ON -D BUILD_64=ON -D CMAKE_BUILD_TYPE=release -D ANDROID=true -D BUILD_TAG="android-armv8" -D CMAKE_SYSTEM_NAME="Android" -D CMAKE_ANDROID_STANDALONE_TOOLCHAIN="${ANDROID_STANDALONE_TOOLCHAIN_PATH}" -D CMAKE_ANDROID_ARCH_ABI="arm64-v8a" ../.. && $(MAKE) wallet_api
++
+ release-static-android-x86_64-wallet_api:
+ 	mkdir -p $(builddir)/release
+ 	cd $(builddir)/release && CC=x86_64-linux-android-clang CXX=x86_64-linux-android-clang++ cmake -D MONERUJO=ON -D USE_DEVICE_TREZOR=OFF -D BUILD_GUI_DEPS=1 -D BUILD_TESTS=OFF -D ARCH="x86-64" -D STATIC=ON -D BUILD_64=ON -D CMAKE_BUILD_TYPE=release -D ANDROID=true -D BUILD_TAG="android-x86_64" -D CMAKE_SYSTEM_NAME="Android" -D CMAKE_ANDROID_STANDALONE_TOOLCHAIN="${ANDROID_STANDALONE_TOOLCHAIN_PATH}" -D CMAKE_ANDROID_ARCH_ABI="x86_64" ../.. && $(MAKE) wallet_api
+-- 
+2.54.0 (Apple Git-157)
+

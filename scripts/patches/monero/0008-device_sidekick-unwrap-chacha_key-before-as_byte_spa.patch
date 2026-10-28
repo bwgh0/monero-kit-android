@@ -1,0 +1,35 @@
+From 54b2052b65a2b21d90682559f7b5e52a40448977 Mon Sep 17 00:00:00 2001
+From: Joe <github@inbox.vin>
+Date: Wed, 9 Sep 2026 23:39:41 -0400
+Subject: [PATCH 8/8] device_sidekick: unwrap chacha_key before as_byte_span
+ (0.18.4.6 port)
+
+Upstream 65568d3a8 ("remove instances of viewkey logging", in
+v0.18.4.0) made epee::as_byte_span static_assert
+std::is_trivially_copyable, which epee::mlocked<> wrappers fail.
+monerujo's hex printer for crypto::chacha_key therefore no longer
+compiles. Print the wrapped std::array instead, the same way upstream's
+crypto::secret_key_explicit_print_ref does. Behaviour unchanged.
+---
+ src/device/device_sidekick.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/device/device_sidekick.cpp b/src/device/device_sidekick.cpp
+index 5670d91d5..74893063c 100644
+--- a/src/device/device_sidekick.cpp
++++ b/src/device/device_sidekick.cpp
+@@ -50,7 +50,10 @@ namespace std {
+         epee::to_hex::formatted(o, epee::as_byte_span(v)); return o;
+     }
+     inline std::ostream &operator<<(std::ostream &o, const crypto::chacha_key &v) {
+-        epee::to_hex::formatted(o, epee::as_byte_span(v)); return o;
++        // 0.18.4.6: epee::as_byte_span static_asserts is_trivially_copyable, which the
++        // mlocked<scrubbed<...>> wrapper is not; print the wrapped array like
++        // crypto::secret_key_explicit_print_ref does.
++        epee::to_hex::formatted(o, epee::as_byte_span(unwrap(unwrap(v)))); return o;
+     }
+ }
+ 
+-- 
+2.54.0 (Apple Git-157)
+

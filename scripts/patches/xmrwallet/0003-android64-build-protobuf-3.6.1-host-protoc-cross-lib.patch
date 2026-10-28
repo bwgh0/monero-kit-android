@@ -1,0 +1,94 @@
+From 044482b51929bf4819c81b8cdfb6ea5796150079 Mon Sep 17 00:00:00 2001
+From: MoneroOne <claude@inbox.vin>
+Date: Thu, 30 Jul 2026 00:21:05 -0400
+Subject: [PATCH] android64: build protobuf 3.6.1 (host protoc + cross lib),
+ enable Trezor in monero build
+
+---
+ external-libs/android64.Dockerfile | 38 ++++++++++++++++++++++++++----
+ 1 file changed, 33 insertions(+), 5 deletions(-)
+
+diff --git a/external-libs/android64.Dockerfile b/external-libs/android64.Dockerfile
+index 1f72f24..ce15a70 100644
+--- a/external-libs/android64.Dockerfile
++++ b/external-libs/android64.Dockerfile
+@@ -85,7 +85,7 @@ RUN set -x \
+ ENV ZLIB_VERSION=1.3.1
+ ENV ZLIB_HASH=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+ RUN set -x \
+-    && curl -O https://zlib.net/zlib-${ZLIB_VERSION}.tar.gz \
++    && curl -LO https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz \
+     && echo "${ZLIB_HASH}  zlib-${ZLIB_VERSION}.tar.gz" | sha256sum -c \
+     && tar -xzf zlib-${ZLIB_VERSION}.tar.gz \
+     && rm zlib-${ZLIB_VERSION}.tar.gz \
+@@ -131,7 +131,7 @@ ARG SODIUM_HASH=4f5e89fa84ce1d178a6765b8b46f2b6f91216677
+ RUN set -x \
+     && git clone https://github.com/jedisct1/libsodium.git -b ${SODIUM_VERSION} \
+     && cd libsodium \
+-    && test `git rev-parse HEAD` = ${SODIUM_HASH} || exit 1 \
++    && git checkout ${SODIUM_HASH} \
+     && ./autogen.sh \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=aarch64-linux-android --enable-static --disable-shared \
+     && make  -j${NPROC} \
+@@ -143,7 +143,7 @@ ARG LIBEXPAT_HASH=3bab6c09bbe8bf42d84b81563ddbcf4cca4be838
+ RUN set -x \
+     && git clone https://github.com/libexpat/libexpat.git -b ${LIBEXPAT_VERSION} \
+     && cd libexpat/expat \
+-    && test `git rev-parse HEAD` = ${LIBEXPAT_HASH} || exit 1 \
++    && git checkout ${LIBEXPAT_HASH} \
+     && ./buildconf.sh \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=aarch64-linux-android --enable-static --disable-shared \
+     && make  -j${NPROC} \
+@@ -155,11 +155,36 @@ ARG LIBUNBOUND_HASH=903538c76e1d8eb30d0814bb55c3ef1ea28164e8
+ RUN git clone https://github.com/NLnetLabs/unbound.git -b ${LIBUNBOUND_VERSION}
+ RUN set -x \
+     && cd unbound \
+-    && test `git rev-parse HEAD` = ${LIBUNBOUND_HASH} || exit 1 \
++    && git checkout ${LIBUNBOUND_HASH} \
+     && CC=clang CXX=clang++ ./configure --prefix=${PREFIX} --host=aarch64-linux-android --enable-static --disable-shared --disable-flto --with-ssl=${PREFIX} --with-libexpat=${PREFIX} \
+     && make  -j${NPROC} \
+     && make install
+ 
++# Protobuf 3.6.1 (matches monero contrib/depends native_protobuf.mk)
++# 1) host protoc (runs at build time to generate Trezor messages)
++# 2) cross libprotobuf.a for the target (linked into device_trezor)
++ARG PROTOBUF_VERSION=3.6.1
++ARG PROTOBUF_HASH=b3732e471a9bb7950f090fd0457ebd2536a9ba0891b7f3785919c654fe2a2529
++ENV HOST_PROTOBUF_PREFIX=/opt/android/host-protobuf
++RUN set -x \
++    && curl -LO https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOBUF_VERSION}/protobuf-cpp-${PROTOBUF_VERSION}.tar.gz \
++    && echo "${PROTOBUF_HASH}  protobuf-cpp-${PROTOBUF_VERSION}.tar.gz" | sha256sum -c \
++    && tar -xzf protobuf-cpp-${PROTOBUF_VERSION}.tar.gz \
++    && rm protobuf-cpp-${PROTOBUF_VERSION}.tar.gz \
++    && cp -a protobuf-${PROTOBUF_VERSION} protobuf-host \
++    && mv protobuf-${PROTOBUF_VERSION} protobuf-android \
++    && cd protobuf-host \
++    && PATH=${HOST_PATH} CC=gcc CXX=g++ ./configure --disable-shared --prefix=${HOST_PROTOBUF_PREFIX} \
++    && PATH=${HOST_PATH} make -j${NPROC} \
++    && PATH=${HOST_PATH} make install \
++    && ${HOST_PROTOBUF_PREFIX}/bin/protoc --version
++RUN set -x \
++    && cd protobuf-android \
++    && CC=clang CXX=clang++ LIBS="-llog" ./configure --prefix=${PREFIX} --host=aarch64-linux-android --with-protoc=${HOST_PROTOBUF_PREFIX}/bin/protoc --enable-static --disable-shared \
++    && make -C src -j${NPROC} libprotobuf.la \
++    && make -C src install-libLTLIBRARIES install-nobase_includeHEADERS \
++    && test -f ${PREFIX}/lib/libprotobuf.a
++
+ COPY . /src
+ RUN set -x \
+     && cd /src \
+@@ -167,7 +192,10 @@ RUN set -x \
+        CMAKE_LIBRARY_PATH="${PREFIX}/lib" \
+        ANDROID_STANDALONE_TOOLCHAIN_PATH=${TOOLCHAIN_DIR} \
+        USE_SINGLE_BUILDDIR=1 \
+-       PATH=${HOST_PATH} make release-static-android-armv8-wallet_api -j${NPROC}
++       TREZOR_PROTOC=${HOST_PROTOBUF_PREFIX}/bin/protoc \
++       TREZOR_PROTOBUF_LIB=${PREFIX}/lib/libprotobuf.a \
++       TREZOR_PROTOBUF_INC=${PREFIX}/include \
++       PATH=${HOST_PATH} make release-static-android-armv8-wallet_api-trezor -j${NPROC}
+ 
+ RUN set -x \
+     && cd /src/build/release \
+-- 
+2.50.1 (Apple Git-155)
+
