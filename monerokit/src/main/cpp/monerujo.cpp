@@ -1159,14 +1159,27 @@ Java_io_horizontalsystems_monerokit_model_Wallet_getApproximateBlockChainHeight(
 JNIEXPORT jlong JNICALL
 Java_io_horizontalsystems_monerokit_model_Wallet_getDaemonBlockChainHeight(JNIEnv *env, jobject instance) {
     Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
-    return wallet->daemonBlockChainHeight();
+    // Network query: never let a C++ exception cross JNI (would abort the process).
+    // 0 means "unknown height", which callers already handle.
+    try {
+        return wallet->daemonBlockChainHeight();
+    } catch (const std::exception &e) {
+        LOGE("getDaemonBlockChainHeight: %s", e.what());
+        return 0;
+    }
 }
 
 JNIEXPORT jlong JNICALL
 Java_io_horizontalsystems_monerokit_model_Wallet_getDaemonBlockChainTargetHeight(JNIEnv *env,
                                                                        jobject instance) {
     Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
-    return wallet->daemonBlockChainTargetHeight();
+    // Network query: never let a C++ exception cross JNI (would abort the process).
+    try {
+        return wallet->daemonBlockChainTargetHeight();
+    } catch (const std::exception &e) {
+        LOGE("getDaemonBlockChainTargetHeight: %s", e.what());
+        return 0;
+    }
 }
 
 JNIEXPORT jboolean JNICALL
