@@ -125,6 +125,51 @@ class SubaddressSafetyTest {
         assertEquals(1, subaddressCountOnDisk(walletId))
     }
 
+    /** A username's restore: the wallet finds its own subaddress by its keys, also past wallet2's table. */
+    @Test
+    fun subaddressIndexFindsThisWalletsSubaddressesAsWallet2Does() {
+        val seed = newSeed()
+        val walletId = newWalletId()
+        createWalletFiles(seed, walletId)
+        val service = WalletService(context)
+        assertNotNull(service.openWallet(walletId, ""))
+        val kit = MoneroKit(context, seed, restoreHeight, walletId, service, DEAD_NODE, false)
+        // Restored from its seed: wallet2's table holds index 0 only.
+        assertEquals(1, kit.getSubaddresses().size)
+
+        val last = MoneroKit.SUBADDRESS_LOOKAHEAD
+        val started = System.nanoTime()
+        assertEquals(last, kit.subaddressIndex(MoneroKit.getAddress(seed, 0, last)))
+        android.util.Log.i("SubaddressSafetyTest", "subaddressIndex over $last indices: ${(System.nanoTime() - started) / 1_000_000} ms")
+        for (index in listOf(1, 2, 37)) assertEquals(index, kit.subaddressIndex(MoneroKit.getAddress(seed, 0, index)))
+        // Past the lookahead wallet2 finds no payment either.
+        val far = MoneroKit.getAddress(seed, 0, last + 1)
+        assertNull(kit.subaddressIndex(far))
+        // The primary address, another wallet's subaddress and text are no subaddress of this wallet.
+        assertNull(kit.subaddressIndex(kit.seedPrimaryAddress()))
+        assertNull(kit.subaddressIndex(MoneroKit.getAddress(newSeed(), 0, 1)))
+        assertNull(kit.subaddressIndex(""))
+        assertNull(kit.subaddressIndex("not an address"))
+        // Nothing was created by the lookups.
+        assertEquals(1, kit.getSubaddresses().size)
+
+        // The list grows to the found index in one call, and the lookahead moves with it.
+        assertEquals(38, kit.ensureSubaddresses(38))
+        val list = kit.getSubaddresses()
+        assertEquals((0 until 38).toList(), list.map { it.addressIndex })
+        list.forEach { assertEquals(MoneroKit.getAddress(seed, 0, it.addressIndex), it.address) }
+        assertEquals(38, kit.ensureSubaddresses(5))
+        assertEquals(last + 1, kit.subaddressIndex(far))
+
+        // The view key alone, the same one the seed derives.
+        assertEquals(MoneroKit.getKeys(seed).privateViewKey, kit.getPrivateViewKey())
+
+        service.stop()
+        assertNull(kit.subaddressIndex(MoneroKit.getAddress(seed, 0, 1)))
+        assertNull(kit.ensureSubaddresses(40))
+        assertNull(kit.getPrivateViewKey())
+    }
+
     @Test
     fun watchOnlySeedHasItsPrimaryAddressOnly() {
         val seed = newSeed()

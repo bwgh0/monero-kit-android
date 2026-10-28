@@ -532,6 +532,41 @@ class MoneroKit(
         )
     }
 
+    /** The open wallet's private view key in hex, or null when no wallet is open. Reads no spend key. */
+    fun getPrivateViewKey(): String? = walletService.withWallet { wallet -> wallet.secretViewKey }
+
+    /**
+     * The account 0 index of [address] when it is a subaddress of the open wallet, or null (also when no
+     * wallet is open). It looks where wallet2 itself finds this wallet's payments: the subaddresses it has
+     * made, plus its lookahead of [SUBADDRESS_LOOKAHEAD] after them. Each candidate address is derived from
+     * the keys, so an address past wallet2's table (a wallet restored from its seed) is found too. The
+     * primary address (index 0) is not a subaddress. Software wallets only: a hardware wallet would be asked
+     * for each address. Runs up to a few hundred key derivations: call it off Main.
+     */
+    fun subaddressIndex(address: String): Int? {
+        if (address.isEmpty()) return null
+        val last = walletService.subaddressCount - 1 + SUBADDRESS_LOOKAHEAD
+        for (index in 1..last) {
+            // One short read per address, so a subaddress add can get in between.
+            val candidate = walletService.withWallet { wallet ->
+                if (wallet.deviceType != Wallet.Device.Software) null else wallet.getSubaddress(accountIndex, index)
+            } ?: return null
+            if (candidate == address) return index
+        }
+        return null
+    }
+
+    /**
+     * Creates subaddresses of account 0 until it has [count] of them (indices 0 until count), then stores
+     * the wallet once. Refresh is brought to rest for the adds. Returns the account's subaddress count
+     * afterwards, or null when no wallet is open. Blocks: call it off Main.
+     */
+    fun ensureSubaddresses(count: Int): Int? {
+        walletService.ensureSubaddresses(accountIndex, count) { stopRequested } ?: return null
+        walletService.storeWalletSafely()
+        return walletService.subaddressCount
+    }
+
     private fun buildTxData(
         amount: Long,
         destination: String,
@@ -743,6 +778,9 @@ class MoneroKit(
     companion object {
         const val MIXIN: Int = 0
         const val MONERO_LEGACY_MNEMONIC_COUNT = 25
+
+        /** wallet2's subaddress lookahead in an account (SUBADDRESS_LOOKAHEAD_MINOR); the kit keeps the default. */
+        const val SUBADDRESS_LOOKAHEAD = 200
 
         // wallet2's 3.5 min RPC timeout bounds a close left in the background, plus store/close headroom
         private const val REOPEN_WAIT_MS = 240_000L
