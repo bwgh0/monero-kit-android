@@ -4,4 +4,7 @@
     <!-- SubaddressSafetyTest.addsWhileRefreshScans syncs from a node when one is passed in -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- WalletFilePasswordTest.txKeysSurviveTheMigration funds and mines on the local regtest chain over http -->
+    <application android:usesCleartextTraffic="true" />
+
 </manifest>

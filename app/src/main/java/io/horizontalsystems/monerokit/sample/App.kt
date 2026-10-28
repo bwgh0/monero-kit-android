@@ -35,6 +35,8 @@ class App : Application() {
             seed = Seed.Bip39("".split(" "), ""),
             restoreDateOrHeight = "3435800",
             walletId = walletId,
+            // Sample only: a real app keeps a random secret for each wallet outside the wallet files.
+            walletPassword = "sample-wallet-file-password-0000000000",
             node = DefaultNodes.BOLDSUCK.uri,
             trustNode = true
         )

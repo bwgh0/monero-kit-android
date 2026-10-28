@@ -44,6 +44,7 @@ class SubaddressSafetyTest {
 
     companion object {
         private const val DEAD_NODE = "localhost:18081"
+        private val PASSWORD = "c3".repeat(32)
         private const val CLOSE_WAIT_MS = 30_000L
         private const val SCAN_BLOCKS = 5_000L
 
@@ -72,7 +73,7 @@ class SubaddressSafetyTest {
         createWalletFiles(seed, walletId)
 
         // Never opened: everything comes from the seed.
-        val seedOnly = MoneroKit(context, seed, restoreHeight, walletId, WalletService(context), DEAD_NODE, false)
+        val seedOnly = MoneroKit(context, seed, restoreHeight, walletId, PASSWORD, WalletService(context), DEAD_NODE, false)
         assertFalse(seedOnly.isWalletOpen)
         assertNull(seedOnly.openWalletPrimaryAddress())
         val beforeOpen = seedOnly.getSubaddresses()
@@ -81,8 +82,8 @@ class SubaddressSafetyTest {
         assertEquals(seedOnly.seedPrimaryAddress(), seedOnly.receiveAddress)
 
         val service = WalletService(context)
-        assertNotNull(service.openWallet(walletId, ""))
-        val kit = MoneroKit(context, seed, restoreHeight, walletId, service, DEAD_NODE, false)
+        assertNotNull(service.openWallet(walletId, PASSWORD))
+        val kit = MoneroKit(context, seed, restoreHeight, walletId, PASSWORD, service, DEAD_NODE, false)
         assertTrue(kit.isWalletOpen)
         assertEquals(kit.seedPrimaryAddress(), kit.openWalletPrimaryAddress())
 
@@ -131,7 +132,7 @@ class SubaddressSafetyTest {
         val keys = MoneroKit.getKeys(seed)
         val address = MoneroKit.getAddress(seed, 0, 0)
         val kit = MoneroKit(
-            context, Seed.WatchOnly(address, keys.privateViewKey), restoreHeight, newWalletId(),
+            context, Seed.WatchOnly(address, keys.privateViewKey), restoreHeight, newWalletId(), PASSWORD,
             WalletService(context), DEAD_NODE, false
         )
         assertEquals(address, kit.seedPrimaryAddress())
@@ -180,9 +181,9 @@ class SubaddressSafetyTest {
         val walletId = newWalletId()
         createWalletFiles(seed, walletId)
         val service = WalletService(context)
-        val wallet = service.openWallet(walletId, "")
+        val wallet = service.openWallet(walletId, PASSWORD)
         assertNotNull(wallet)
-        val kit = MoneroKit(context, seed, restoreHeight, walletId, service, DEAD_NODE, false)
+        val kit = MoneroKit(context, seed, restoreHeight, walletId, PASSWORD, service, DEAD_NODE, false)
         val address = kit.seedPrimaryAddress()
 
         // The kit refuses before start() has initialised the wallet for a node.
@@ -255,8 +256,8 @@ class SubaddressSafetyTest {
         repeat(8) {
             assertTrue(WalletClosings.await(walletId, CLOSE_WAIT_MS))
             val service = WalletService(context)
-            assertNotNull(service.openWallet(walletId, ""))
-            val kit = MoneroKit(context, seed, restoreHeight, walletId, service, DEAD_NODE, false)
+            assertNotNull(service.openWallet(walletId, PASSWORD))
+            val kit = MoneroKit(context, seed, restoreHeight, walletId, PASSWORD, service, DEAD_NODE, false)
 
             val running = AtomicBoolean(true)
             val failure = AtomicReference<Throwable>()
@@ -363,7 +364,7 @@ class SubaddressSafetyTest {
         val seed = newSeed()
         val walletId = newWalletId()
         createWalletFiles(seed, walletId)
-        val raw = WalletManager.getInstance().openWallet(Helper.getWalletFile(context, walletId).absolutePath, "")
+        val raw = WalletManager.getInstance().openWallet(Helper.getWalletFile(context, walletId).absolutePath, PASSWORD)
         assertTrue(raw.status.errorString, raw.status.isOk)
         assertEquals(1L, raw.blockChainHeight)
         assertTrue(raw.store())
@@ -373,7 +374,7 @@ class SubaddressSafetyTest {
         // wallet2 opens it as a new wallet, and its init() moves the scan start to the chain tip.
         val scanFrom = restoreHeight - SCAN_BLOCKS
         val service = WalletService(context)
-        val kit = MoneroKit(context, seed, scanFrom, walletId, service, node!!, false).also { kits += it }
+        val kit = MoneroKit(context, seed, scanFrom, walletId, PASSWORD, service, node!!, false).also { kits += it }
         runBlocking { kit.start() }
         assertTrue("start failed: ${kit.syncStateFlow.value.description}", kit.isStarted)
         assertEquals(scanFrom, service.wallet?.restoreHeight)
@@ -385,13 +386,13 @@ class SubaddressSafetyTest {
     private fun newWalletId(): String = "test-${UUID.randomUUID()}".also { walletIds += it }
 
     private fun newKit(seed: Seed, walletId: String, node: String = DEAD_NODE, height: Long = restoreHeight): MoneroKit =
-        MoneroKit.getInstance(context, seed, height.toString(), walletId, node, false).also { kits += it }
+        MoneroKit.getInstance(context, seed, height.toString(), walletId, PASSWORD, node, false).also { kits += it }
 
     // As MoneroKit.createWalletIfNotExists does: keys file only, the first open writes a fresh cache.
     private fun createWalletFiles(seed: Seed.Electrum, walletId: String) {
         val file = Helper.getWalletFile(context, walletId)
         val wallet = WalletManager.getInstance()
-            .recoveryWallet(file, "", seed.mnemonic.joinToString(" "), seed.passphrase, restoreHeight)
+            .recoveryWallet(file, PASSWORD, seed.mnemonic.joinToString(" "), seed.passphrase, restoreHeight)
         assertTrue(wallet.status.errorString, wallet.status.isOk)
         wallet.close()
         file.delete()
@@ -402,7 +403,7 @@ class SubaddressSafetyTest {
     private fun keysFile(walletId: String) = File(Helper.getWalletRoot(context), "$walletId.keys")
 
     private fun subaddressCountOnDisk(walletId: String): Int {
-        val wallet = WalletManager.getInstance().openWallet(Helper.getWalletFile(context, walletId).absolutePath, "")
+        val wallet = WalletManager.getInstance().openWallet(Helper.getWalletFile(context, walletId).absolutePath, PASSWORD)
         try {
             assertTrue(wallet.status.errorString, wallet.status.isOk)
             return wallet.getNumSubaddresses(0)
