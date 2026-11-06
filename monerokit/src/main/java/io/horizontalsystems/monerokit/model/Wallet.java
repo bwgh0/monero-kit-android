@@ -314,6 +314,9 @@ public class Wallet {
 
     public native long getBlockChainHeight();
 
+    /** Bytes read from the node since the wallet opened, by wallet2's own node connection. */
+    public native long getBytesReceived();
+
     public native long getApproximateBlockChainHeight();
 
     public native long getDaemonBlockChainHeight();

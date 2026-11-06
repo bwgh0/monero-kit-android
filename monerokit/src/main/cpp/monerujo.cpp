@@ -1162,6 +1162,16 @@ Java_io_horizontalsystems_monerokit_model_Wallet_getBlockChainHeight(JNIEnv *env
     JNI_CATCH_RET(0)
 }
 
+// Bytes wallet2's own node connection has read since the wallet opened (all its daemon RPCs, through a
+// proxy too). It counts each read as it lands, so it grows while a large answer streams in.
+JNIEXPORT jlong JNICALL
+Java_io_horizontalsystems_monerokit_model_Wallet_getBytesReceived(JNIEnv *env, jobject instance) {
+    JNI_TRY
+    Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
+    return static_cast<jlong>(wallet->getBytesReceived());
+    JNI_CATCH_RET(0)
+}
+
 JNIEXPORT jlong JNICALL
 Java_io_horizontalsystems_monerokit_model_Wallet_getApproximateBlockChainHeight(JNIEnv *env,
                                                                       jobject instance) {

@@ -158,6 +158,15 @@ class MoneroKit(
     val balance: Balance
         get() = _balanceFlow.value
 
+    /**
+     * Bytes wallet2 has read from the node since the open wallet opened; null when no wallet is open. It
+     * grows while an answer streams in, also while syncState shows no progress: on a wallet's first
+     * refresh wallet2 pulls again up to 1023 blocks it already has, and those report no new block.
+     * Each open starts again from 0.
+     */
+    val bytesReceived: Long?
+        get() = walletService.withWallet { it.bytesReceived }
+
     /** False after a start that failed, was abandoned, or has not run yet. */
     val isStarted: Boolean
         get() = started
