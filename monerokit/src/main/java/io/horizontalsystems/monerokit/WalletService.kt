@@ -155,16 +155,18 @@ class WalletService(private val context: Context, private val configuredProxy: S
                 // socket. While this start is abandoned, cut again until its node contact is over.
                 val cutter = cutWhile(cancelled)
                 val status = try {
-                    initWallet(wallet, trustNode, restoreHeight)
-                    wallet.fullStatus
+                    initThenContactNode(cancelled, { initWallet(wallet, trustNode, restoreHeight) }) {
+                        wallet.fullStatus
+                    }
                 } finally {
                     cutter.interrupt()
                 }
-                Timber.tag("eee").e("+++++ initialized wallet status: $status")
+                if (status == null) Timber.d("start abandoned before the connection check, node not contacted")
+                else Timber.tag("eee").e("+++++ initialized wallet status: $status")
 
                 when {
                     // The connection check can outlast an abandon: refresh never starts for this start.
-                    cancelled() -> null
+                    status == null || cancelled() -> null
                     status.isOk -> {
                         listener = MyWalletListener().apply { start() }
                         refreshingWallet = wallet
@@ -722,4 +724,15 @@ class WalletService(private val context: Context, private val configuredProxy: S
             }
         }
     }
+}
+
+/**
+ * Runs [init], then [contactNode] (the connection check), unless [cancelled] turned true during [init]: the
+ * check of an abandoned start would dial the node it was given, which after a switch to Tor is a direct
+ * connection. Returns null when it skips the check.
+ */
+internal fun <T : Any> initThenContactNode(cancelled: () -> Boolean, init: () -> Unit, contactNode: () -> T): T? {
+    init()
+    if (cancelled()) return null
+    return contactNode()
 }
