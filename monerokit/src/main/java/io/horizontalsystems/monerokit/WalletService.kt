@@ -13,6 +13,10 @@ import io.horizontalsystems.monerokit.util.Helper
 import io.horizontalsystems.monerokit.util.NetCipherHelper
 import io.horizontalsystems.monerokit.util.NodeSockets
 import io.horizontalsystems.monerokit.util.TlsRoots
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -817,10 +821,12 @@ class WalletService(
                 wallet.disposePendingTransaction()
                 throw TransactionNotSentException()
             }
+            BroadcastsInFlight.begin()
             val success = try {
                 pendingTransaction.commit("", true)
             } finally {
                 commitGate.end(wallet)
+                BroadcastsInFlight.end()
             }
 
             if (success) {
@@ -918,6 +924,19 @@ internal fun <W : Any, T : Any> contactNode(
     val error = outcome.exceptionOrNull()
     if (error != null && (error !is Exception || !aborted)) throw error
     return if (aborted) null else outcome.getOrNull()
+}
+
+/**
+ * The broadcasts (wallet2 commits) in flight in this process, in every wallet. A cut of the node connection
+ * during a commit can hide a send the node took, so the app's built-in Tor keeps its network on until they
+ * end when Tor is turned off (iOS SendsInFlight).
+ */
+object BroadcastsInFlight {
+    private val inFlight = MutableStateFlow(0)
+    val count: StateFlow<Int> = inFlight.asStateFlow()
+
+    internal fun begin() = inFlight.update { it + 1 }
+    internal fun end() = inFlight.update { (it - 1).coerceAtLeast(0) }
 }
 
 /**
