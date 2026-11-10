@@ -1014,7 +1014,8 @@ JNIEXPORT jboolean JNICALL
 Java_io_horizontalsystems_monerokit_model_Wallet_initWithProxyJ(JNIEnv *env, jobject instance,
                                              jstring daemon_address,
                                              jlong upper_transaction_size_limit,
-                                             jstring daemon_username, jstring daemon_password, jstring proxy_address) {
+                                             jstring daemon_username, jstring daemon_password, jstring proxy_address,
+                                             jboolean use_ssl) {
     JNI_TRY
     const char *_daemon_address = env->GetStringUTFChars(daemon_address, nullptr);
     if (_daemon_address == nullptr) return JNI_FALSE;
@@ -1037,9 +1038,11 @@ Java_io_horizontalsystems_monerokit_model_Wallet_initWithProxyJ(JNIEnv *env, job
         return JNI_FALSE;
     }
     Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
+    // use_ssl=true: TLS required with certificate verification against MONERO_TLS_CA_FILE, no plain-text
+    // fallback (monero patch 0010). use_ssl=false: wallet2's autodetect (TLS first, plain if it fails).
     bool status = wallet->init(_daemon_address, (uint64_t) upper_transaction_size_limit,
                                _daemon_username,
-                               _daemon_password, false, false, _proxy_address);
+                               _daemon_password, use_ssl == JNI_TRUE, false, _proxy_address);
     env->ReleaseStringUTFChars(daemon_address, _daemon_address);
     env->ReleaseStringUTFChars(daemon_username, _daemon_username);
     env->ReleaseStringUTFChars(daemon_password, _daemon_password);

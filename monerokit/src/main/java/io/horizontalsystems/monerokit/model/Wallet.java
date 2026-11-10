@@ -239,13 +239,23 @@ public class Wallet {
 
     /** The proxy is passed into wallet2 init, before its first daemon RPC. */
     public boolean init(long upper_transaction_size_limit, String proxyAddress) {
+        return init(upper_transaction_size_limit, proxyAddress, false);
+    }
+
+    /**
+     * [requireVerifiedTls]: wallet2 connects to the node over TLS only, with a certificate that chains to the
+     * roots in MONERO_TLS_CA_FILE and names the node's host (monero patch 0010); it never falls back to plain
+     * HTTP. False keeps wallet2's autodetect: TLS first, any certificate, plain HTTP when TLS fails.
+     */
+    public boolean init(long upper_transaction_size_limit, String proxyAddress, boolean requireVerifiedTls) {
         WalletManager manager = WalletManager.getInstance();
         return initWithProxyJ(manager.getDaemonAddress(), upper_transaction_size_limit,
-                manager.getDaemonUsername(), manager.getDaemonPassword(), proxyAddress);
+                manager.getDaemonUsername(), manager.getDaemonPassword(), proxyAddress, requireVerifiedTls);
     }
 
     private native boolean initWithProxyJ(String daemonAddress, long upperTransactionSizeLimit,
-                                         String username, String password, String proxyAddress);
+                                         String username, String password, String proxyAddress,
+                                         boolean useSsl);
 
 
 //    virtual bool createWatchOnly(const std::string &path, const std::string &password, const std::string &language) const = 0;

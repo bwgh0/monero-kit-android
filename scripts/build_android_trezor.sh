@@ -25,6 +25,10 @@
 #                  (epee::as_byte_span rejects mlocked<> types)
 #       0009       Wallet::abortDaemonRequests() (last virtual) wraps
 #                  wallet2::shutdown(): port of monero_c patch 0024
+#       0010       WalletImpl::doInit honors use_ssl (verified TLS with
+#                  the CA file in MONERO_TLS_CA_FILE, no plain fallback),
+#                  epee hostname check for user_ca: port of monero_c
+#                  patch 0023. No API or vtable change.
 #     m2049r/monero has no 0.18.4.x/0.18.5.x branch (newest is
 #     release-v0.18.3.4-monerujo), hence upstream tag + rebased delta.
 #     The 0.18.4.6 patches apply to 0.18.5.4 with no content change.
@@ -148,6 +152,10 @@ LC_ALL=C grep -aq 'IN DS 38696 ' "$OUT/monero/libcommon.a" \
 # 4b. patch 0009: the kit's JNI calls Wallet::abortDaemonRequests() through the vtable
 [ "$($NM -C "$OUT/monero/libwallet_api.a" 2>/dev/null | grep -c 'WalletImpl::abortDaemonRequests')" -gt 0 ] \
     || die "WalletImpl::abortDaemonRequests missing from libwallet_api.a (patch 0009 not applied?)"
+
+# 4c. patch 0010: doInit reads the CA file for use_ssl=true
+LC_ALL=C grep -aq 'MONERO_TLS_CA_FILE' "$OUT/monero/libwallet_api.a" \
+    || die "libwallet_api.a lacks MONERO_TLS_CA_FILE (patch 0010 not applied?)"
 
 DT_OBJS=$($NM "$OUT/monero/libdevice_trezor.a" 2>/dev/null | grep -c '\.o:' || true)
 DT_SIZE=$(wc -c < "$OUT/monero/libdevice_trezor.a")

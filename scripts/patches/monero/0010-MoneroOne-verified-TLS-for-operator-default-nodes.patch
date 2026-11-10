@@ -1,0 +1,87 @@
+From 7c3c3e33308d7f4519eccb4012d219d90b07fae4 Mon Sep 17 00:00:00 2001
+From: Joe <github@inbox.vin>
+Date: Sat, 29 Aug 2026 12:28:27 -0400
+Subject: [PATCH] MoneroOne: verified TLS for operator default nodes
+
+WalletImpl::doInit honors its ssl argument instead of silently dropping
+it (upstream always falls back to e_ssl_support_autodetect, which
+encrypts but accepts unverified peers). ssl=true now demands a verified
+TLS connection; when MONERO_TLS_CA_FILE is set, verification uses that
+CA bundle via user_ca (iOS ships no system CA store OpenSSL can read,
+so system_ca would fail closed). ssl=false keeps autodetect for custom
+and .onion nodes.
+
+epee net_ssl: hostname verification now also applies to user_ca. A user
+CA bundle can hold public roots (e.g. Let's Encrypt); without the
+hostname check, any certificate chaining to them - issued for any
+domain - would pass.
+
+Port of monero_c_build patch 0023 (iOS), unchanged. On Android the kit
+writes the CA bundle (ISRG Root X1 + X2) to app storage and sets
+MONERO_TLS_CA_FILE; the app's OpenSSL has no CA store either.
+---
+ contrib/epee/src/net_ssl.cpp |  8 +++++++-
+ src/wallet/api/wallet.cpp    | 20 +++++++++++++++++++-
+ 2 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/contrib/epee/src/net_ssl.cpp b/contrib/epee/src/net_ssl.cpp
+index ed06dcfe9..e5c08152f 100644
+--- a/contrib/epee/src/net_ssl.cpp
++++ b/contrib/epee/src/net_ssl.cpp
+@@ -532,8 +532,14 @@ void ssl_options_t::configure(
+     {
+       // preverified means it passed system or user CA check. System CA is never loaded
+       // when fingerprints are whitelisted.
++      // Hostname verification must also apply to user_ca: a user CA bundle can
++      // hold public roots (e.g. Let's Encrypt), and without the hostname check
++      // any certificate chaining to them - issued for any domain - would pass.
++      const bool needs_hostname_check =
++        verification == ssl_verification_t::system_ca ||
++        verification == ssl_verification_t::user_ca;
+       const bool verified = preverified &&
+-        (verification != ssl_verification_t::system_ca || host.empty() || MONERO_HOSTNAME_VERIFY(host)(preverified, ctx));
++        (!needs_hostname_check || host.empty() || MONERO_HOSTNAME_VERIFY(host)(preverified, ctx));
+ 
+       if (!verified && !has_fingerprint(ctx))
+       {
+diff --git a/src/wallet/api/wallet.cpp b/src/wallet/api/wallet.cpp
+index 728ded72d..80fbb9077 100644
+--- a/src/wallet/api/wallet.cpp
++++ b/src/wallet/api/wallet.cpp
+@@ -43,6 +43,7 @@
+ #include "mnemonics/electrum-words.h"
+ #include "mnemonics/english.h"
+ #include <boost/format.hpp>
++#include <cstdlib>
+ #include <sstream>
+ #include <unordered_map>
+ 
+@@ -2743,7 +2744,24 @@ void WalletImpl::pendingTxPostProcess(PendingTransactionImpl * pending)
+ 
+ bool WalletImpl::doInit(const string &daemon_address, const std::string &proxy_address, uint64_t upper_transaction_size_limit, bool ssl)
+ {
+-    if (!m_wallet->init(daemon_address, m_daemon_login, proxy_address, upper_transaction_size_limit))
++    // Honor the ssl flag instead of silently discarding it (upstream drops it
++    // and always runs autodetect, which encrypts but never verifies the peer).
++    // ssl=true demands a verified TLS connection; when MONERO_TLS_CA_FILE is
++    // set it verifies against that CA bundle (iOS has no system CA store
++    // OpenSSL can read, so system_ca would fail closed there).
++    // ssl=false keeps upstream autodetect behavior for custom/.onion nodes.
++    epee::net_utils::ssl_options_t ssl_options{epee::net_utils::ssl_support_t::e_ssl_support_autodetect};
++    if (ssl)
++    {
++        ssl_options = epee::net_utils::ssl_options_t{epee::net_utils::ssl_support_t::e_ssl_support_enabled};
++        const char *ca_file = std::getenv("MONERO_TLS_CA_FILE");
++        if (ca_file && *ca_file)
++        {
++            ssl_options.verification = epee::net_utils::ssl_verification_t::user_ca;
++            ssl_options.ca_path = ca_file;
++        }
++    }
++    if (!m_wallet->init(daemon_address, m_daemon_login, proxy_address, upper_transaction_size_limit, true, std::move(ssl_options)))
+        return false;
+ 
+     // in case new wallet, this will force fast-refresh (pulling hashes instead of blocks)
+-- 
+2.54.0 (Apple Git-157)
+

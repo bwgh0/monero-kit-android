@@ -129,6 +129,9 @@ class MoneroKit(
     private val restarts = RestartRequests()
     private val restartScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // A session restart whose start failed is tried again with backoff, until a start works or a stop.
+    private val restartRetry = RestartRetry(restartScope) { tries -> retryStart(tries) }
+
     // An abandoned start, or one on a stale route: it gives up, keeps syncState at Connecting and reports
     // no error (an error would start a node failover).
     private fun abandoned(): Boolean = stopRequested || !runCatching { startAllowed() }.getOrDefault(false)
@@ -238,6 +241,7 @@ class MoneroKit(
     }
 
     suspend fun stop() {
+        restartRetry.cancel()
         abandonStart()
         startStopMutex.withLock {
             try {
@@ -264,6 +268,7 @@ class MoneroKit(
      */
     fun release() {
         released = true
+        restartRetry.cancel()
         abandonStart()
     }
 
@@ -311,7 +316,10 @@ class MoneroKit(
             } else {
                 // Behind a proxy the node name stays unresolved: the proxy resolves it, never the device.
                 // A caller that passes a proxy setting decides alone; NetCipher applies only without one.
-                NodeInfo.fromString(node, proxyAddress?.isNotEmpty() ?: NetCipherHelper.isTor())
+                // A node that requires verified TLS also keeps its name: wallet2 checks the certificate
+                // against the host name it was given, and a resolved address never matches it.
+                val remoteDns = proxyAddress?.isNotEmpty() ?: NetCipherHelper.isTor()
+                NodeInfo.fromString(node, remoteDns || walletService.requireVerifiedTls)
             }
 
             if (selectedNode == null) {
@@ -397,6 +405,8 @@ class MoneroKit(
      */
     fun recycleConnection() {
         if (started) restartSession("connection recycle")
+        // A failed restart waits for its next try: the network changed, so try now.
+        else restartRetry.nudge()
     }
 
     /**
@@ -436,9 +446,36 @@ class MoneroKit(
                 }
                 started = startInternal()
                 Timber.d("kit(%s): session restarted: %b", walletId, started)
+                // The wallet is closed now. Before restarts, wallet2 kept retrying the node by itself.
+                if (!started && !abandoned() && !released) {
+                    Timber.w("kit(%s): session restart failed, it is tried again", walletId)
+                    restartRetry.schedule()
+                }
             } finally {
                 if (!started) stopRequested = false
             }
+        }
+    }
+
+    /**
+     * One retry of a failed session restart ([RestartRetry]): the same start path as start(). True when no
+     * further try is needed: the wallet started, or the kit was started, stopped, released or abandoned
+     * meanwhile (that caller owns the next start).
+     */
+    private suspend fun retryStart(tries: Int): Boolean = startStopMutex.withLock {
+        if (started || released) return@withLock true
+        // An abandon (the caller moved on, a stop follows) is used up here, as a start would use it.
+        if (stopRequested) {
+            stopRequested = false
+            return@withLock true
+        }
+        Timber.d("kit(%s): session restart, try %d", walletId, tries + 1)
+        try {
+            started = startInternal()
+            Timber.d("kit(%s): session restarted: %b", walletId, started)
+            started || abandoned() || released
+        } finally {
+            if (!started) stopRequested = false
         }
     }
 
@@ -826,9 +863,10 @@ class MoneroKit(
             walletPassword: String,
             node: String,
             trustNode: Boolean,
-            proxyAddress: String? = null
+            proxyAddress: String? = null,
+            requireVerifiedTls: Boolean = false
         ): MoneroKit {
-            return getInstance(context, seed.toElectrum(), restoreDateOrHeight, walletId, walletPassword, node, trustNode, proxyAddress)
+            return getInstance(context, seed.toElectrum(), restoreDateOrHeight, walletId, walletPassword, node, trustNode, proxyAddress, requireVerifiedTls)
         }
 
         fun getInstance(
@@ -839,11 +877,16 @@ class MoneroKit(
             walletPassword: String,
             node: String,
             trustNode: Boolean,
-            proxyAddress: String? = null
+            proxyAddress: String? = null,
+            /**
+             * The node must answer over TLS with a certificate that verifies (no plain-HTTP fallback), as iOS
+             * does for the Monero One nodes. False: wallet2's TLS autodetect.
+             */
+            requireVerifiedTls: Boolean = false
         ): MoneroKit {
             // The kit uses the Electrum form only: a BIP39 seed is converted (PBKDF2) once, here.
             val kitSeed = if (seed is Seed.Bip39) seed.toElectrum() else seed
-            val walletService = WalletService(context, proxyAddress)
+            val walletService = WalletService(context, proxyAddress, requireVerifiedTls)
             val restoreHeight = getHeight(restoreDateOrHeight)
 
             NetCipherHelper.createInstance(context)
