@@ -36,4 +36,31 @@ class DaemonHostAndPortTest {
         assertNull(daemonHostAndPort("[node.example"))
         assertNull(daemonHostAndPort(""))
     }
+
+    // A node that requires verified TLS goes to wallet2 by name; its peer for socket cuts is resolved at the
+    // start, so a cut at a stop (Tor may be on by then) makes no DNS query.
+    @Test
+    fun directPeerResolvesTheNameOnce() {
+        val asked = mutableListOf<String>()
+        assertEquals("peer.example:443", directPeer("https://node.example:443") { asked += it; "peer.example" })
+        assertEquals(listOf("node.example"), asked)
+    }
+
+    @Test
+    fun directPeerKeepsTheAddressWhenTheNameDoesNotResolve() {
+        assertEquals("https://node.example:443", directPeer("https://node.example:443") { null })
+        assertEquals("https://node.example:443", directPeer("https://node.example:443") { throw java.net.UnknownHostException(it) })
+    }
+
+    @Test
+    fun directPeerBracketsAnIpv6Answer() {
+        assertEquals("[a:b]:18081", directPeer("node.example:18081") { "a:b" })
+    }
+
+    @Test
+    fun directPeerLeavesAnUnusableAddressAlone() {
+        var asked = false
+        assertEquals("node.example", directPeer("node.example") { asked = true; "peer.example" })
+        assertEquals(false, asked)
+    }
 }

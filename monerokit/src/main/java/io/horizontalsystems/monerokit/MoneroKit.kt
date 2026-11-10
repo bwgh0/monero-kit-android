@@ -316,7 +316,10 @@ class MoneroKit(
             } else {
                 // Behind a proxy the node name stays unresolved: the proxy resolves it, never the device.
                 // A caller that passes a proxy setting decides alone; NetCipher applies only without one.
-                NodeInfo.fromString(node, proxyAddress?.isNotEmpty() ?: NetCipherHelper.isTor())
+                // A node that requires verified TLS also keeps its name: wallet2 checks the certificate
+                // against the host name it was given, and a resolved address never matches it.
+                val remoteDns = proxyAddress?.isNotEmpty() ?: NetCipherHelper.isTor()
+                NodeInfo.fromString(node, remoteDns || walletService.requireVerifiedTls)
             }
 
             if (selectedNode == null) {

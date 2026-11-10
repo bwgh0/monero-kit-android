@@ -12,6 +12,7 @@ import io.horizontalsystems.monerokit.model.WalletManager
 import io.horizontalsystems.monerokit.util.Helper
 import io.horizontalsystems.monerokit.util.NetCipherHelper
 import io.horizontalsystems.monerokit.util.NodeSockets
+import io.horizontalsystems.monerokit.util.directPeer
 import io.horizontalsystems.monerokit.util.TlsRoots
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,7 +36,7 @@ import kotlin.concurrent.write
 class WalletService(
     private val context: Context,
     private val configuredProxy: String? = null,
-    private val requireVerifiedTls: Boolean = false
+    internal val requireVerifiedTls: Boolean = false
 ) {
 
     companion object {
@@ -63,8 +64,9 @@ class WalletService(
     @Volatile
     var onNodeRequestsAborted: (() -> Unit)? = null
 
-    // The peer wallet2 connects to: the node (WalletManager.getDaemonAddress(): resolved ip:port), or the
-    // numeric proxy address when a proxy is set. NodeSockets resolves it, so it is never a node name.
+    // The peer wallet2 connects to: the node's ip:port (WalletManager.getDaemonAddress(), resolved at the start
+    // when a node that requires verified TLS goes to wallet2 by name: directPeer), or the numeric proxy address
+    // when a proxy is set. NodeSockets resolves it, so it is never a node name.
     @Volatile
     private var daemonAddress: String? = null
     // The SOCKS proxy wallet2 is initialised with; empty for a direct connection.
@@ -171,7 +173,7 @@ class WalletService(
         // Known before the wait for sessionLock: stop() falls back to cutting this peer's connections.
         activeProxy = configuredProxy ?: NetCipherHelper.getProxy()
         // Socket cancellation must target the actual peer, without resolving the node outside Tor.
-        daemonAddress = activeProxy.ifEmpty { WalletManager.getInstance().daemonAddress }
+        daemonAddress = activeProxy.ifEmpty { directPeer(WalletManager.getInstance().daemonAddress) }
 
         // A store or subaddress add in progress ends before refresh starts; later ones bring it to rest.
         val walletStatus = sessionLock.withLock {
@@ -587,7 +589,11 @@ class WalletService(
     }
 
     private fun initWallet(wallet: Wallet, trustNode: Boolean, restoreHeight: Long?) {
-        Timber.d("Using daemon %s, %s", daemonAddress, if (requireVerifiedTls) "verified TLS required" else "TLS autodetect")
+        Timber.d(
+            "Using daemon %s%s, %s", WalletManager.getInstance().daemonAddress,
+            activeProxy.takeIf { it.isNotEmpty() }?.let { " via $it" } ?: "",
+            if (requireVerifiedTls) "verified TLS required" else "TLS autodetect"
+        )
         // No roots, no connection: without them wallet2 would check against a CA store Android's OpenSSL lacks.
         if (requireVerifiedTls) check(TlsRoots.ensure(context)) { "The TLS roots are not available" }
         check(wallet.init(0, activeProxy, requireVerifiedTls)) { "Wallet connection initialization failed" }
