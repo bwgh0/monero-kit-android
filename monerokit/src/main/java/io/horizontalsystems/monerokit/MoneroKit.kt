@@ -129,6 +129,9 @@ class MoneroKit(
     private val restarts = RestartRequests()
     private val restartScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    // A session restart whose start failed is tried again with backoff, until a start works or a stop.
+    private val restartRetry = RestartRetry(restartScope) { tries -> retryStart(tries) }
+
     // An abandoned start, or one on a stale route: it gives up, keeps syncState at Connecting and reports
     // no error (an error would start a node failover).
     private fun abandoned(): Boolean = stopRequested || !runCatching { startAllowed() }.getOrDefault(false)
@@ -238,6 +241,7 @@ class MoneroKit(
     }
 
     suspend fun stop() {
+        restartRetry.cancel()
         abandonStart()
         startStopMutex.withLock {
             try {
@@ -264,6 +268,7 @@ class MoneroKit(
      */
     fun release() {
         released = true
+        restartRetry.cancel()
         abandonStart()
     }
 
@@ -397,6 +402,8 @@ class MoneroKit(
      */
     fun recycleConnection() {
         if (started) restartSession("connection recycle")
+        // A failed restart waits for its next try: the network changed, so try now.
+        else restartRetry.nudge()
     }
 
     /**
@@ -436,9 +443,36 @@ class MoneroKit(
                 }
                 started = startInternal()
                 Timber.d("kit(%s): session restarted: %b", walletId, started)
+                // The wallet is closed now. Before restarts, wallet2 kept retrying the node by itself.
+                if (!started && !abandoned() && !released) {
+                    Timber.w("kit(%s): session restart failed, it is tried again", walletId)
+                    restartRetry.schedule()
+                }
             } finally {
                 if (!started) stopRequested = false
             }
+        }
+    }
+
+    /**
+     * One retry of a failed session restart ([RestartRetry]): the same start path as start(). True when no
+     * further try is needed: the wallet started, or the kit was started, stopped, released or abandoned
+     * meanwhile (that caller owns the next start).
+     */
+    private suspend fun retryStart(tries: Int): Boolean = startStopMutex.withLock {
+        if (started || released) return@withLock true
+        // An abandon (the caller moved on, a stop follows) is used up here, as a start would use it.
+        if (stopRequested) {
+            stopRequested = false
+            return@withLock true
+        }
+        Timber.d("kit(%s): session restart, try %d", walletId, tries + 1)
+        try {
+            started = startInternal()
+            Timber.d("kit(%s): session restarted: %b", walletId, started)
+            started || abandoned() || released
+        } finally {
+            if (!started) stopRequested = false
         }
     }
 
