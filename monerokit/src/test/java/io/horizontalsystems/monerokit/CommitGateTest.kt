@@ -1,0 +1,115 @@
+package io.horizontalsystems.monerokit
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+// WalletService.stop() during a send: an abort or a cut during wallet2's commit can land after the node took
+// the transaction, and the app then reported a send that went out as failed (a retry paid twice). A stop
+// waits for a commit in flight, and no commit begins on a closing wallet.
+class CommitGateTest {
+
+    private val gate = CommitGate<String>()
+
+    @Test
+    fun aStopWithNoCommitInFlightAbortsAtOnce() {
+        assertEquals(0L, gate.close("wallet"))
+    }
+
+    @Test
+    fun aStopDuringACommitWaitsForIt() {
+        assertTrue(gate.begin("wallet", 1))
+        assertEquals(1L, gate.close("wallet"))
+        gate.end("wallet")
+        assertEquals("the commit returned", 0L, gate.close("wallet"))
+    }
+
+    @Test
+    fun aStopReportsHowManyTransactionsTheCommitSends() {
+        assertTrue(gate.begin("wallet", 3))
+        assertEquals(3L, gate.close("wallet"))
+    }
+
+    @Test
+    fun noCommitBeginsOnAClosingWallet() {
+        gate.close("wallet")
+        assertFalse(gate.begin("wallet", 1))
+        assertEquals("a refused commit is not in flight", 0L, gate.close("wallet"))
+    }
+
+    @Test
+    fun anotherWalletCommitsWhileOneCloses() {
+        gate.close("old")
+        assertTrue(gate.begin("new", 1))
+        assertEquals(0L, gate.close("old"))
+    }
+
+    @Test
+    fun aClosedWalletIsForgotten() {
+        gate.close("wallet")
+        gate.closed("wallet")
+        assertTrue(gate.begin("wallet", 1))
+    }
+
+    @Test
+    fun walletsAreComparedByIdentity() {
+        val gate = CommitGate<StringBuilder>()
+        val closing = StringBuilder("w")
+        val reopened = StringBuilder("w")
+        gate.close(closing)
+        assertTrue("an equal but new wallet object commits", gate.begin(reopened, 1))
+        assertEquals(0L, gate.close(closing))
+    }
+
+    @Test
+    fun beginAndCloseNeverBothWin() {
+        // Either the commit begins and the stop sees it, or the stop comes first and the commit is refused.
+        repeat(2_000) { round ->
+            val gate = CommitGate<String>()
+            val wallet = "w$round"
+            val start = CountDownLatch(1)
+            var began = false
+            var seen = -1L
+            val sender = thread { start.await(); began = gate.begin(wallet, 1) }
+            val stopper = thread { start.await(); seen = gate.close(wallet) }
+            start.countDown()
+            sender.join(TimeUnit.SECONDS.toMillis(5))
+            stopper.join(TimeUnit.SECONDS.toMillis(5))
+            if (began) assertEquals("round $round: the stop must see the commit", 1L, seen)
+            else assertEquals("round $round", 0L, seen)
+        }
+    }
+
+    @Test
+    fun onlyARefusalProvesNothingWentOut() {
+        val refused = commitFailure("transaction <ab> was rejected by daemon with status: Failed. Reason: fee too low", 1, 1)
+        assertTrue(refused is TransactionRejectedException)
+        val busy = commitFailure("daemon is busy. Please try again later.", 1, 1)
+        assertFalse(busy is BroadcastOutcomeUnknownException || busy is TransactionRejectedException)
+        for (error in listOf(
+            "no connection to daemon. Please make sure daemon is running.",
+            "Unknown exception: Bad output index in selected transfers: 9",
+            "Unhandled exception",
+            ""
+        )) {
+            assertTrue(error, commitFailure(error, 1, 1) is BroadcastOutcomeUnknownException)
+        }
+    }
+
+    @Test
+    fun aSplitTransferThatSentAPartIsUnknownEvenWhenRefused() {
+        val e = commitFailure("transaction <cd> was rejected by daemon with status: Failed", 2, 1)
+        assertTrue(e is BroadcastOutcomeUnknownException)
+        assertTrue(commitFailure("daemon is busy. Please try again later.", 3, 1) is BroadcastOutcomeUnknownException)
+    }
+
+    @Test
+    fun failuresKeepTheirPrefixes() {
+        assertTrue(commitFailure("no connection to daemon.", 1, 1).message!!.startsWith("Send Transaction failed: "))
+        assertTrue(TransactionNotSentException().message!!.startsWith("Wallet is not connected"))
+    }
+}

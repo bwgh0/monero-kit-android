@@ -382,8 +382,10 @@ class MoneroKit(
      * [priority]: wallet2's fee priority. Default lets wallet2 pick (Low while the pool is quiet).
      * [beforeCommit] gets the signed transaction and its txids before the broadcast, so a caller can
      * save them first; when it throws, nothing is broadcast. Returns the transaction that went out.
-     * Throws [TransactionRejectedException] when the node refused it (nothing went out); any other
-     * broadcast error may have reached the network.
+     * Throws [TransactionRejectedException] when the node refused it, and [TransactionNotSentException]
+     * when the wallet was closing before the broadcast (nothing went out either way). Throws
+     * [BroadcastOutcomeUnknownException] when the transaction may have gone out. A stop never aborts a
+     * broadcast in flight: it waits for it.
      */
     fun send(
         amount: Long,

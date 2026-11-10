@@ -19,3 +19,36 @@ class TransactionRejectedException(message: String) : IllegalStateException(mess
  * replaced it. Nothing went out; build it again. The message starts as a failed build's does.
  */
 class PreparedTransactionLostException : IllegalStateException("Create Transaction failed: the transaction to send is gone; build it again")
+
+/**
+ * The broadcast failed, and the transaction may still be on the network: the node took it and its answer
+ * was lost (a timeout, a lost connection), or wallet2 sent part of a split transfer. Do not offer the same
+ * send again until the wallet shows whether it went out. The message starts with "Send Transaction failed".
+ */
+class BroadcastOutcomeUnknownException(message: String) : IllegalStateException(message)
+
+/**
+ * The wallet was closing (a stop, a node or route change) before the broadcast began: the signed transaction
+ * was dropped, and nothing went out. The message starts as other pre-broadcast failures do.
+ */
+class TransactionNotSentException : IllegalStateException("Wallet is not connected: it closed before the broadcast. Nothing was sent.")
+
+/**
+ * The error a failed commit of [txCount] transaction(s) throws, from wallet2's [error]; [left] of them were
+ * not sent (wallet2 sends a split transfer one by one and stops at the first failure). Only an answer of the
+ * node that refuses the first transaction proves that nothing went out.
+ */
+internal fun commitFailure(error: String, txCount: Long, left: Long): IllegalStateException {
+    val message = "Send Transaction failed: $error"
+    return when {
+        // A part of a split transfer went out before the failure.
+        left < txCount -> BroadcastOutcomeUnknownException(message)
+        // wallet2 (PendingTransactionImpl::commit): "transaction <id> was rejected by daemon with status: ...".
+        "was rejected by daemon" in error -> TransactionRejectedException(message)
+        // The node answered BUSY (it is not synced) and did not take the transaction.
+        error.startsWith("daemon is busy") -> IllegalStateException(message)
+        // No answer ("no connection to daemon": also a timeout or a cut after the request went out), or an
+        // error after the node took it.
+        else -> BroadcastOutcomeUnknownException(message)
+    }
+}
