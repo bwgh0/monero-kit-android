@@ -1205,6 +1205,17 @@ struct Wallet
 
     //! get bytes sent
     virtual uint64_t getBytesSent() = 0;
+
+    /*!
+     * \brief abortDaemonRequests - aborts the daemon request in flight and every later one
+     *
+     * Wraps wallet2::shutdown(): stops the refresh, wakes a request blocked on the daemon at once
+     * (also one in its TLS handshake, which then never falls back to plain text) and never
+     * reconnects. Takes no lock, so it is safe from any thread while another thread holds the
+     * daemon RPC mutex. Sticky: call it only on a wallet that is about to be closed. Store and
+     * close still work after it; they make no daemon request.
+     */
+    virtual void abortDaemonRequests() = 0;
 };
 
 /**

@@ -1511,6 +1511,19 @@ Java_io_horizontalsystems_monerokit_model_Wallet_setOffline(JNIEnv *env, jobject
     JNI_CATCH_VOID
 }
 
+// wallet2::shutdown() through the API's last virtual (patch 0009). No lock: it sets atomics and wakes
+// a request blocked on the node through a self-pipe, so it runs while the refresh thread holds the
+// daemon RPC mutex. A socket cut instead can land in the TLS handshake, and wallet2's autodetect then
+// reconnects in plain text on a new socket, which after a move to Tor is a direct connection.
+JNIEXPORT void JNICALL
+Java_io_horizontalsystems_monerokit_model_Wallet_abortDaemonRequests(JNIEnv *env, jobject instance) {
+    JNI_TRY
+    Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
+    if (wallet == nullptr) return;
+    wallet->abortDaemonRequests();
+    JNI_CATCH_VOID
+}
+
 static bool sameAddress(const sockaddr_storage &peer, const sockaddr_storage &node) {
     if (peer.ss_family == AF_INET && node.ss_family == AF_INET) {
         return reinterpret_cast<const sockaddr_in &>(peer).sin_addr.s_addr ==

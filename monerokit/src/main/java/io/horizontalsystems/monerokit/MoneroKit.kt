@@ -241,8 +241,7 @@ class MoneroKit(
      * The caller drops this instance and stops it next: no start() runs on it again. A start that queued
      * behind that stop (an app resume that picked up this kit just before its release) would otherwise
      * reopen the wallet once the stop is done and keep KitManager's running slot, and the next kit would
-     * wait for that slot for good. Scans this process's sockets (see [abandonStart]): keep it off the
-     * main thread.
+     * wait for that slot for good.
      */
     fun release() {
         released = true
@@ -250,16 +249,17 @@ class MoneroKit(
     }
 
     /**
-     * The caller has moved on (another wallet tapped, the node changed) and this kit will be stopped: make
-     * its start give up now. A start holds the mutex through wallet2's first contact with the node, a
-     * connection check that waits up to 20 s on a node that never answers, so that connection is cut. A
-     * start that has not begun yet gives up as soon as it begins, before it opens the wallet. Scans this
-     * process's sockets: keep it off the main thread.
+     * The caller has moved on (another wallet tapped, the node changed, Use Tor turned on) and this kit
+     * will be stopped: make its start give up now. A start holds the mutex through wallet2's first
+     * contact with the node, a connection check that waits up to 20 s on a node that never answers, so
+     * that contact is aborted (wallet2::shutdown()): it fails at once and makes no new connection, so
+     * no plain-text retry goes out on the old route. The start then closes that wallet. A start that has
+     * not begun yet gives up as soon as it begins, before it opens the wallet.
      */
     fun abandonStart() {
         if (started) return
         stopRequested = true
-        if (startStopMutex.isLocked) walletService.cutNodeConnections()
+        if (startStopMutex.isLocked) walletService.abortNodeContact()
     }
 
     private suspend fun startInternal(): Boolean {
