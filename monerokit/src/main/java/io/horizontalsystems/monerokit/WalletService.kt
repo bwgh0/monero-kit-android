@@ -32,8 +32,8 @@ class WalletService(private val context: Context, private val configuredProxy: S
         private const val QUIESCE_GRACE_MS = 750L
         // What stop() still waits after the cut for store + close before handing them to the background.
         private const val CLOSE_GRACE_MS = 2_000L
-        // How often an abandoned start cuts its node connection again.
-        private const val START_CUT_INTERVAL_MS = 250L
+        // How often a start checks for an abandon that came before its node contact could see it.
+        private const val START_ABORT_POLL_MS = 250L
     }
 
     private var observer: Observer? = null
@@ -45,6 +45,10 @@ class WalletService(private val context: Context, private val configuredProxy: S
     private var daemonAddress: String? = null
     // The SOCKS proxy wallet2 is initialised with; empty for a direct connection.
     private var activeProxy: String = ""
+
+    // The wallet a start is contacting the node with (its init and connection check), so an abandon can
+    // abort that contact (abortNodeContact).
+    private val nodeContact = NodeContact<Wallet> { if (abortRequests(it)) Timber.d("start: node contact aborted") }
 
     // Set while quiesceRefresh() winds a pass down; its callbacks would report an interrupted pass as synced.
     @Volatile
@@ -137,7 +141,7 @@ class WalletService(private val context: Context, private val configuredProxy: S
     ): Status? {
         Timber.d("start()")
 
-        // Known before the wait for sessionLock, so an abandon can cut the connection this start makes.
+        // Known before the wait for sessionLock: stop() falls back to cutting this peer's connections.
         activeProxy = configuredProxy ?: NetCipherHelper.getProxy()
         // Socket cancellation must target the actual peer, without resolving the node outside Tor.
         daemonAddress = activeProxy.ifEmpty { WalletManager.getInstance().daemonAddress }
@@ -151,20 +155,23 @@ class WalletService(private val context: Context, private val configuredProxy: S
 
                 Timber.d("wallet address %s, restore height: %d", wallet.address, wallet.restoreHeight)
 
-                // One cut can miss: after it, wallet2's TLS autodetect reconnects in plain text on a new
-                // socket. While this start is abandoned, cut again until its node contact is over.
-                val cutter = cutWhile(cancelled)
+                // An abandon aborts this contact (abortNodeContact): the request in flight fails at once,
+                // and wallet2 makes no new connection, so no plain-text retry goes out after a move to Tor.
+                // The watcher also catches a [cancelled] that no abandonStart() reports.
+                val watcher = abortWhenCancelled(cancelled)
                 val status = try {
-                    initWallet(wallet, trustNode, restoreHeight)
-                    wallet.fullStatus
+                    contactNode(nodeContact, wallet, cancelled, { initWallet(wallet, trustNode, restoreHeight) }) {
+                        wallet.fullStatus
+                    }
                 } finally {
-                    cutter.interrupt()
+                    watcher.interrupt()
                 }
-                Timber.tag("eee").e("+++++ initialized wallet status: $status")
+                if (status == null) Timber.d("start abandoned: node contact skipped or aborted")
+                else Timber.tag("eee").e("+++++ initialized wallet status: $status")
 
                 when {
                     // The connection check can outlast an abandon: refresh never starts for this start.
-                    cancelled() -> null
+                    status == null || cancelled() -> null
                     status.isOk -> {
                         listener = MyWalletListener().apply { start() }
                         refreshingWallet = wallet
@@ -286,10 +293,26 @@ class WalletService(private val context: Context, private val configuredProxy: S
         }
     }
 
-    /** Cuts every connection to the node, including connects still waiting for an answer. */
-    fun cutNodeConnections(): Int {
-        val daemon = daemonAddress ?: return 0
-        return NodeSockets.abort(daemon, connecting = true).also { Timber.d("cut %d node connection(s)", it) }
+    /**
+     * Aborts the node contact of a start in progress (its init and connection check), for an abandoned
+     * start. That wallet then never starts refresh: the start closes it. Takes no lock that a start
+     * holds, so it returns at once. Returns false when no start is contacting the node.
+     */
+    fun abortNodeContact(): Boolean = nodeContact.abort()
+
+    /**
+     * Aborts [wallet]'s node requests for good (wallet2::shutdown()): the one in flight fails at once,
+     * also in its TLS handshake, and no later one connects. A socket cut instead can land in that
+     * handshake, and wallet2's TLS autodetect then retries in plain text on a new socket: after a move
+     * to Tor, a direct connection. Only for a wallet that is closed next, while it is still open.
+     * Returns false when the native call failed.
+     */
+    private fun abortRequests(wallet: Wallet): Boolean = try {
+        wallet.abortDaemonRequests()
+        true
+    } catch (e: Throwable) {
+        Timber.w(e, "abortDaemonRequests failed")
+        false
     }
 
     /**
@@ -320,6 +343,11 @@ class WalletService(private val context: Context, private val configuredProxy: S
         if (closing != null) {
             val name = closing.name
             val daemon = daemonAddress
+            // First, before the close waits on the node and before the caller moves on (Use Tor on opens
+            // the next wallet on Tor's route): the request in flight fails now, and nothing of this wallet
+            // connects again. The close thread has not started, so the native wallet is still open.
+            val aborted = abortRequests(closing)
+            if (aborted) Timber.d("stop: %s node requests aborted", name)
             val closed = WalletClosings.begin(name)
             thread(name = "wallet-close") {
                 try {
@@ -328,7 +356,8 @@ class WalletService(private val context: Context, private val configuredProxy: S
                         // Barrier: getters that read the wallet before it was unpublished are done with it.
                         walletLock.write {}
                         try {
-                            closeWallet(closing, daemon)
+                            // Aborted: no request waits on the node, so the close needs no rescue cut.
+                            closeWallet(closing, daemon.takeUnless { aborted })
                         } finally {
                             quiescing = false
                             if (refreshingWallet === closing) refreshingWallet = null
@@ -339,10 +368,16 @@ class WalletService(private val context: Context, private val configuredProxy: S
                 }
             }
             if (!closed.await(QUIESCE_GRACE_MS, TimeUnit.MILLISECONDS)) {
-                // An RPC in flight holds wallet2's daemon mutex, so quiesceRefresh() waits for the node to
-                // answer: on a dead connection that is wallet2's 3.5 min timeout.
-                val cut = daemon?.let { NodeSockets.abort(it, connecting = true) } ?: 0
-                Timber.w("stop: %s busy after %d ms, cut %d node connection(s)", name, QUIESCE_GRACE_MS, cut)
+                if (aborted) {
+                    // Nothing waits on the node any more: a store or the end of a refresh pass. A cut
+                    // would only hit other connects of this process (built-in Tor's relays).
+                    Timber.w("stop: %s busy after %d ms, requests aborted, nothing cut", name, QUIESCE_GRACE_MS)
+                } else {
+                    // An RPC in flight holds wallet2's daemon mutex, so quiesceRefresh() waits for the node
+                    // to answer: on a dead connection that is wallet2's 3.5 min timeout.
+                    val cut = daemon?.let { NodeSockets.abort(it, connecting = true) } ?: 0
+                    Timber.w("stop: %s busy after %d ms, cut %d node connection(s)", name, QUIESCE_GRACE_MS, cut)
+                }
                 if (!closed.await(CLOSE_GRACE_MS, TimeUnit.MILLISECONDS)) {
                     Timber.w("stop: %s still closing, finishing in the background", name)
                 }
@@ -378,12 +413,14 @@ class WalletService(private val context: Context, private val configuredProxy: S
         }
     }
 
-    // Cuts the node connections every START_CUT_INTERVAL_MS while [cancelled] holds, until interrupted.
-    private fun cutWhile(cancelled: () -> Boolean): Thread = thread(name = "wallet-start-cut") {
+    // Aborts the start's node contact once [cancelled] turns true (checked every START_ABORT_POLL_MS),
+    // until interrupted. The abort is sticky, so once is enough.
+    private fun abortWhenCancelled(cancelled: () -> Boolean): Thread = thread(name = "wallet-start-abort") {
         try {
             while (true) {
-                Thread.sleep(START_CUT_INTERVAL_MS)
-                if (cancelled()) cutNodeConnections()
+                Thread.sleep(START_ABORT_POLL_MS)
+                // No contact yet: contactNode() aborts it itself when it begins after the abandon.
+                if (cancelled() && abortNodeContact()) return@thread
             }
         } catch (_: InterruptedException) {
         }
@@ -722,4 +759,75 @@ class WalletService(private val context: Context, private val configuredProxy: S
             }
         }
     }
+}
+
+/**
+ * Runs [init], then [contactNode] (the connection check), unless [cancelled] turned true during [init]: the
+ * check of an abandoned start would dial the node it was given, which after a switch to Tor is a direct
+ * connection. Returns null when it skips the check.
+ */
+internal fun <T : Any> initThenContactNode(cancelled: () -> Boolean, init: () -> Unit, contactNode: () -> T): T? {
+    init()
+    if (cancelled()) return null
+    return contactNode()
+}
+
+/**
+ * The wallet a start is contacting the node with, so an abandon on another thread can abort that contact.
+ * [abort] runs at most once per contact. A contact that was aborted reports it at [end], and the start
+ * then gives up: an aborted wallet never reaches the node again, so it must not start refresh.
+ */
+internal class NodeContact<W : Any>(private val abort: (W) -> Unit) {
+    private var wallet: W? = null
+    private var aborted = false
+
+    @Synchronized
+    fun begin(wallet: W) {
+        this.wallet = wallet
+        aborted = false
+    }
+
+    /** Aborts the contact in progress. Returns false when there is none. */
+    @Synchronized
+    fun abort(): Boolean {
+        val wallet = wallet ?: return false
+        if (!aborted) {
+            aborted = true
+            abort(wallet)
+        }
+        return true
+    }
+
+    /** Ends the contact. Returns true when it was aborted. */
+    @Synchronized
+    fun end(): Boolean {
+        wallet = null
+        return aborted
+    }
+}
+
+/**
+ * [initThenContactNode] for [wallet] as a [contact] that an abandon can abort. Returns null when the start
+ * was abandoned: [cancelled] turned true, or the contact was aborted. An error after an abort is the
+ * abort's doing, not the node's: it gives null too.
+ */
+internal fun <W : Any, T : Any> contactNode(
+    contact: NodeContact<W>,
+    wallet: W,
+    cancelled: () -> Boolean,
+    init: () -> Unit,
+    check: () -> T
+): T? {
+    contact.begin(wallet)
+    var aborted = false
+    val outcome = try {
+        // An abandon that came before begin() found no contact to abort: it sees this one now.
+        if (cancelled()) contact.abort()
+        runCatching { initThenContactNode(cancelled, init, check) }
+    } finally {
+        aborted = contact.end()
+    }
+    val error = outcome.exceptionOrNull()
+    if (error != null && (error !is Exception || !aborted)) throw error
+    return if (aborted) null else outcome.getOrNull()
 }

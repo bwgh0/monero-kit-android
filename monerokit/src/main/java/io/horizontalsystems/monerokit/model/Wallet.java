@@ -314,6 +314,9 @@ public class Wallet {
 
     public native long getBlockChainHeight();
 
+    /** Bytes read from the node since the wallet opened, by wallet2's own node connection. */
+    public native long getBytesReceived();
+
     public native long getApproximateBlockChainHeight();
 
     public native long getDaemonBlockChainHeight();
@@ -368,6 +371,14 @@ public class Wallet {
     public native void interruptRefresh();
 
     public native void setOffline(boolean offline);
+
+    /**
+     * Aborts the node request in flight and every later one (wallet2::shutdown()), from any thread and
+     * without a lock. A request in its TLS handshake fails without wallet2's plain-text retry on a new
+     * socket. Sticky: the wallet never contacts the node again, so call it only on a wallet that is
+     * closed next. Store and close still work after it.
+     */
+    public native void abortDaemonRequests();
 
     public native boolean refresh();
 

@@ -1162,6 +1162,16 @@ Java_io_horizontalsystems_monerokit_model_Wallet_getBlockChainHeight(JNIEnv *env
     JNI_CATCH_RET(0)
 }
 
+// Bytes wallet2's own node connection has read since the wallet opened (all its daemon RPCs, through a
+// proxy too). It counts each read as it lands, so it grows while a large answer streams in.
+JNIEXPORT jlong JNICALL
+Java_io_horizontalsystems_monerokit_model_Wallet_getBytesReceived(JNIEnv *env, jobject instance) {
+    JNI_TRY
+    Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
+    return static_cast<jlong>(wallet->getBytesReceived());
+    JNI_CATCH_RET(0)
+}
+
 JNIEXPORT jlong JNICALL
 Java_io_horizontalsystems_monerokit_model_Wallet_getApproximateBlockChainHeight(JNIEnv *env,
                                                                       jobject instance) {
@@ -1498,6 +1508,19 @@ Java_io_horizontalsystems_monerokit_model_Wallet_setOffline(JNIEnv *env, jobject
     JNI_TRY
     Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
     wallet->setOffline(offline);
+    JNI_CATCH_VOID
+}
+
+// wallet2::shutdown() through the API's last virtual (patch 0009). No lock: it sets atomics and wakes
+// a request blocked on the node through a self-pipe, so it runs while the refresh thread holds the
+// daemon RPC mutex. A socket cut instead can land in the TLS handshake, and wallet2's autodetect then
+// reconnects in plain text on a new socket, which after a move to Tor is a direct connection.
+JNIEXPORT void JNICALL
+Java_io_horizontalsystems_monerokit_model_Wallet_abortDaemonRequests(JNIEnv *env, jobject instance) {
+    JNI_TRY
+    Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
+    if (wallet == nullptr) return;
+    wallet->abortDaemonRequests();
     JNI_CATCH_VOID
 }
 

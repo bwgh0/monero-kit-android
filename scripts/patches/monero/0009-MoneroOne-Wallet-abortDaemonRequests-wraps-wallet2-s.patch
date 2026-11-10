@@ -1,0 +1,81 @@
+From eb0caa1d79b5cbbbc6b5eea061e6cde8dd293308 Mon Sep 17 00:00:00 2001
+From: Joe <github@inbox.vin>
+Date: Tue, 10 Nov 2026 00:41:56 -0500
+Subject: [PATCH] MoneroOne: Wallet::abortDaemonRequests() wraps
+ wallet2::shutdown()
+
+Android port of monero_c patch 0024 (iOS). When the app moves a wallet
+to Tor, it stops the direct wallet. A kit cut of the node socket during
+wallet2's TLS handshake made epee's autodetect retry in plain text on a
+new socket, direct, after Tor was on. The kit cannot stop that retry:
+invoke() holds the HTTP client's lock for the whole request, so
+set_proxy and set_offline wait until after the new connect.
+
+wallet2::shutdown() (upstream 3c0980f59, v0.18.5.3+) aborts the request
+in flight without a lock: epee checks the abort before the plain-text
+retry, and connect() refuses after it. The Wallet API could not reach
+it. Add Wallet::abortDaemonRequests() as the LAST virtual of
+Monero::Wallet, so every existing vtable slot keeps its index.
+WalletImpl forwards it to wallet2::shutdown(). The abort is sticky, so
+callers use it only on a wallet they close next. Store and close make
+no daemon request and still work after it.
+---
+ src/wallet/api/wallet.cpp    |  8 ++++++++
+ src/wallet/api/wallet.h      |  1 +
+ src/wallet/api/wallet2_api.h | 11 +++++++++++
+ 3 files changed, 20 insertions(+)
+
+diff --git a/src/wallet/api/wallet.cpp b/src/wallet/api/wallet.cpp
+index 023e2760b..728ded72d 100644
+--- a/src/wallet/api/wallet.cpp
++++ b/src/wallet/api/wallet.cpp
+@@ -3056,4 +3056,12 @@ uint64_t WalletImpl::getBytesSent()
+     return m_wallet->get_bytes_sent();
+ }
+ 
++void WalletImpl::abortDaemonRequests()
++{
++    // No lock: wallet2::shutdown() sets atomics and wakes the blocked socket through a
++    // self-pipe, so it runs while the refresh thread holds m_daemon_rpc_mutex.
++    LOG_PRINT_L1(__FUNCTION__ << ": aborting daemon requests");
++    m_wallet->shutdown();
++}
++
+ } // namespace
+diff --git a/src/wallet/api/wallet.h b/src/wallet/api/wallet.h
+index 6154be76f..c12cf8142 100644
+--- a/src/wallet/api/wallet.h
++++ b/src/wallet/api/wallet.h
+@@ -236,6 +236,7 @@ public:
+     virtual bool reconnectDevice() override;
+     virtual uint64_t getBytesReceived() override;
+     virtual uint64_t getBytesSent() override;
++    virtual void abortDaemonRequests() override;
+ 
+ private:
+     void clearStatus() const;
+diff --git a/src/wallet/api/wallet2_api.h b/src/wallet/api/wallet2_api.h
+index fc25cc45c..d9cc0f862 100644
+--- a/src/wallet/api/wallet2_api.h
++++ b/src/wallet/api/wallet2_api.h
+@@ -1205,6 +1205,17 @@ struct Wallet
+ 
+     //! get bytes sent
+     virtual uint64_t getBytesSent() = 0;
++
++    /*!
++     * \brief abortDaemonRequests - aborts the daemon request in flight and every later one
++     *
++     * Wraps wallet2::shutdown(): stops the refresh, wakes a request blocked on the daemon at once
++     * (also one in its TLS handshake, which then never falls back to plain text) and never
++     * reconnects. Takes no lock, so it is safe from any thread while another thread holds the
++     * daemon RPC mutex. Sticky: call it only on a wallet that is about to be closed. Store and
++     * close still work after it; they make no daemon request.
++     */
++    virtual void abortDaemonRequests() = 0;
+ };
+ 
+ /**
+-- 
+2.54.0 (Apple Git-157)
+

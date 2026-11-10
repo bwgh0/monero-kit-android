@@ -23,6 +23,8 @@
 #       0006       CheckTrezor: link liblog in the protobuf try_compile
 #       0008       0.18.4.6+ port of the sidekick chacha_key hex printer
 #                  (epee::as_byte_span rejects mlocked<> types)
+#       0009       Wallet::abortDaemonRequests() (last virtual) wraps
+#                  wallet2::shutdown(): port of monero_c patch 0024
 #     m2049r/monero has no 0.18.4.x/0.18.5.x branch (newest is
 #     release-v0.18.3.4-monerujo), hence upstream tag + rebased delta.
 #     The 0.18.4.6 patches apply to 0.18.5.4 with no content change.
@@ -142,6 +144,10 @@ LC_ALL=C grep -aq 'IN DS 38696 ' "$OUT/monero/libcommon.a" \
 # 4. monerujo delta present (Coins API)
 [ "$($NM -C "$OUT/monero/libwallet_api.a" 2>/dev/null | grep -c 'CoinsImpl')" -gt 0 ] \
     || die "CoinsImpl missing from libwallet_api.a (monerujo patches not applied?)"
+
+# 4b. patch 0009: the kit's JNI calls Wallet::abortDaemonRequests() through the vtable
+[ "$($NM -C "$OUT/monero/libwallet_api.a" 2>/dev/null | grep -c 'WalletImpl::abortDaemonRequests')" -gt 0 ] \
+    || die "WalletImpl::abortDaemonRequests missing from libwallet_api.a (patch 0009 not applied?)"
 
 DT_OBJS=$($NM "$OUT/monero/libdevice_trezor.a" 2>/dev/null | grep -c '\.o:' || true)
 DT_SIZE=$(wc -c < "$OUT/monero/libdevice_trezor.a")
