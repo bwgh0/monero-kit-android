@@ -28,8 +28,11 @@ class WalletService(private val context: Context, private val configuredProxy: S
         var running: Boolean = false
         private const val STATUS_UPDATE_INTERVAL = 120_000L // 120s
 
-        // An RPC in flight past this long is presumed stuck and its connection is cut.
+        // stop(): an RPC in flight past this long is presumed stuck (aborted already, else its connection is cut).
         private const val QUIESCE_GRACE_MS = 750L
+        // A store, add or key read: a refresh RPC in flight past this long is presumed stuck and aborted. A
+        // getblocks answer over Tor can take seconds; the abort costs a session restart.
+        internal const val RESCUE_ABORT_MS = 10_000L
         // What stop() still waits after the cut for store + close before handing them to the background.
         private const val CLOSE_GRACE_MS = 2_000L
         // How often a start checks for an abandon that came before its node contact could see it.
@@ -38,6 +41,13 @@ class WalletService(private val context: Context, private val configuredProxy: S
 
     private var observer: Observer? = null
     private var listener: MyWalletListener? = null
+
+    /**
+     * Called when a store, add or key read had to abort the node requests of a refresh RPC that did not end
+     * (see [atRest]). That wallet makes no request again: the caller restarts the session (MoneroKit does).
+     */
+    @Volatile
+    var onNodeRequestsAborted: (() -> Unit)? = null
 
     // The peer wallet2 connects to: the node (WalletManager.getDaemonAddress(): resolved ip:port), or the
     // numeric proxy address when a proxy is set. NodeSockets resolves it, so it is never a node name.
@@ -275,12 +285,16 @@ class WalletService(private val context: Context, private val configuredProxy: S
      */
     private inline fun <T> atRest(wallet: Wallet, block: () -> T): T {
         if (refreshingWallet !== wallet) return block()
-        val rescue = daemonAddress?.let { cutConnectionAfter(it, QUIESCE_GRACE_MS) }
+        // No socket cut: a cut inside the TLS handshake makes wallet2 retry in plain text, and it stays plain
+        // (bug 3). An RPC that does not end is aborted instead, and the session restarts.
+        val aborted = AtomicBoolean(false)
+        val rescue = abortRequestsAfter(wallet, RESCUE_ABORT_MS, aborted)
         try {
             try {
                 quiesceRefresh(wallet)
             } finally {
-                rescue?.interrupt()
+                rescue.interrupt()
+                rescue.join()
             }
             // The scan may have added subaddresses; at rest, nothing else changes the table.
             knownSubaddressCount = wallet.getNumSubaddresses(0)
@@ -290,8 +304,13 @@ class WalletService(private val context: Context, private val configuredProxy: S
             // Unpublished meanwhile: the wallet is closing, and a resumed pass would make the close wait for
             // its RPC. The close brings it to rest anyway.
             if (this.wallet === wallet) {
-                wallet.setOffline(false)
-                wallet.startRefresh()
+                if (aborted.get()) {
+                    // Every request of this wallet fails now: no resume. A new session connects again.
+                    onNodeRequestsAborted?.invoke()
+                } else {
+                    wallet.setOffline(false)
+                    wallet.startRefresh()
+                }
             }
         }
     }
@@ -316,16 +335,6 @@ class WalletService(private val context: Context, private val configuredProxy: S
     } catch (e: Throwable) {
         Timber.w(e, "abortDaemonRequests failed")
         false
-    }
-
-    /**
-     * Drops the connection to the node so the next RPC dials a fresh one. A request stuck on a dead
-     * connection (network change, NAT timeout, a node that stopped answering) fails now instead of after
-     * wallet2's 3.5 min timeout, and the refresh pass retries on the new connection.
-     */
-    fun recycleConnection(): Int {
-        val daemon = daemonAddress ?: return 0
-        return NodeSockets.abort(daemon).also { Timber.d("recycled %d node connection(s)", it) }
     }
 
     /**
@@ -456,6 +465,25 @@ class WalletService(private val context: Context, private val configuredProxy: S
                 if (cancelled() && abortNodeContact()) return@thread
             }
         } catch (_: InterruptedException) {
+        }
+    }
+
+    /**
+     * After [delayMs], aborts [wallet]'s node requests (sticky) and sets [aborted]; until interrupted. Only
+     * when the abort call fails, it cuts the node connections instead.
+     */
+    private fun abortRequestsAfter(wallet: Wallet, delayMs: Long, aborted: AtomicBoolean): Thread = thread(name = "wallet-rescue") {
+        try {
+            Thread.sleep(delayMs)
+        } catch (_: InterruptedException) {
+            return@thread
+        }
+        if (abortRequests(wallet)) {
+            aborted.set(true)
+            Timber.w("refresh busy after %d ms, node requests aborted: the session restarts", delayMs)
+        } else {
+            val cut = daemonAddress?.let { NodeSockets.abort(it, connecting = true) } ?: 0
+            Timber.w("refresh busy after %d ms, the abort failed, cut %d node connection(s)", delayMs, cut)
         }
     }
 

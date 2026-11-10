@@ -16,7 +16,9 @@ import io.horizontalsystems.monerokit.model.WalletManager
 import io.horizontalsystems.monerokit.util.Helper
 import io.horizontalsystems.monerokit.util.NetCipherHelper
 import io.horizontalsystems.monerokit.util.RestoreHeight
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -121,6 +124,10 @@ class MoneroKit(
      */
     @Volatile
     var startAllowed: () -> Boolean = { true }
+
+    // Session restarts (recycleConnection, an aborted rescue), one at a time.
+    private val restarts = RestartRequests()
+    private val restartScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // An abandoned start, or one on a stale route: it gives up, keeps syncState at Connecting and reports
     // no error (an error would start a node failover).
@@ -289,6 +296,7 @@ class MoneroKit(
             createWalletIfNotExists()
 
             walletService.setObserver(this@MoneroKit)
+            walletService.onNodeRequestsAborted = { restartSession("a refresh request did not end") }
             val wallet = walletService.openWallet(walletId, walletPassword, WalletFilePassword.LEGACY)
             if (wallet == null) {
                 _syncStateFlow.update { SyncState.NotSynced(SyncError.InvalidNode("Invalid wallet")) }
@@ -382,12 +390,56 @@ class MoneroKit(
     }
 
     /**
-     * Drops the node connection so the next RPC dials a fresh one. Call after a network change or a long
-     * stay in the background: a request stuck on a dead connection otherwise stalls sync for up to
-     * wallet2's 3.5 min RPC timeout. Scans this process's sockets: keep it off the main thread.
+     * Starts the wallet session again so the next RPC dials a fresh connection. Call after a network change
+     * or a long stay in the background: a request stuck on a dead connection otherwise stalls sync for up
+     * to wallet2's 3.5 min RPC timeout. Returns at once; requests close together make one restart.
+     * No socket is cut: a cut inside the TLS handshake makes wallet2 retry in plain text for good.
      */
     fun recycleConnection() {
-        if (started) walletService.recycleConnection()
+        if (started) restartSession("connection recycle")
+    }
+
+    /**
+     * A clean restart of the wallet session: WalletService.stop() (the requests in flight are aborted, a
+     * broadcast in flight is waited for, the cache is stored, the wallet closes), then the same start path
+     * as start(). The new wallet2 object connects with TLS autodetect again. syncState keeps its value, and
+     * the kit keeps its running slot. Runs after RESTART_SETTLE_MS, so a burst of network changes makes one.
+     */
+    private fun restartSession(reason: String) {
+        Timber.d("kit(%s): session restart requested (%s)", walletId, reason)
+        if (!restarts.request()) return
+        restartScope.launch {
+            while (true) {
+                delay(RESTART_SETTLE_MS)
+                if (!restarts.next()) break
+                try {
+                    restartOnce()
+                } catch (e: Exception) {
+                    Timber.w(e, "kit(%s): session restart failed", walletId)
+                }
+            }
+        }
+    }
+
+    private suspend fun restartOnce() {
+        startStopMutex.withLock {
+            // Stopped, released or abandoned meanwhile: that caller owns the next start.
+            if (!started || released || stopRequested) return
+            Timber.d("kit(%s): restarting the wallet session", walletId)
+            started = false
+            try {
+                stopInternal()
+                if (abandoned()) {
+                    // The wallet is closed and does not open again here (a stop, or a route change, follows).
+                    _syncStateFlow.update { SyncState.Connecting(false) }
+                    return
+                }
+                started = startInternal()
+                Timber.d("kit(%s): session restarted: %b", walletId, started)
+            } finally {
+                if (!started) stopRequested = false
+            }
+        }
     }
 
     /**
@@ -763,6 +815,9 @@ class MoneroKit(
         // wallet2's 3.5 min RPC timeout bounds a close left in the background, plus store/close headroom
         private const val REOPEN_WAIT_MS = 240_000L
 
+        // A session restart waits this long for more requests (a burst of network changes).
+        private const val RESTART_SETTLE_MS = 1_000L
+
         fun getInstance(
             context: Context,
             seed: Seed.Bip39,
@@ -963,4 +1018,33 @@ fun Seed.toElectrum() = when (this) {
     }
 
     is Seed.Electrum -> this
+}
+
+/**
+ * Coalesces session restarts: one runner at a time, and the requests that come while it waits or runs make
+ * one more run. [request] says whether the caller starts the runner; the runner calls [next] before each run.
+ */
+internal class RestartRequests {
+    private var running = false
+    private var pending = false
+
+    /** A restart is wanted. True: no runner is active, the caller starts one. */
+    @Synchronized
+    fun request(): Boolean {
+        pending = true
+        if (running) return false
+        running = true
+        return true
+    }
+
+    /** The runner's next step. True: run once more. False: no request since the last run, the runner ends. */
+    @Synchronized
+    fun next(): Boolean {
+        if (pending) {
+            pending = false
+            return true
+        }
+        running = false
+        return false
+    }
 }
