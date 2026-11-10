@@ -28,8 +28,11 @@ class WalletService(private val context: Context, private val configuredProxy: S
         var running: Boolean = false
         private const val STATUS_UPDATE_INTERVAL = 120_000L // 120s
 
-        // An RPC in flight past this long is presumed stuck and its connection is cut.
+        // stop(): an RPC in flight past this long is presumed stuck (aborted already, else its connection is cut).
         private const val QUIESCE_GRACE_MS = 750L
+        // A store, add or key read: a refresh RPC in flight past this long is presumed stuck and aborted. A
+        // getblocks answer over Tor can take seconds; the abort costs a session restart.
+        internal const val RESCUE_ABORT_MS = 10_000L
         // What stop() still waits after the cut for store + close before handing them to the background.
         private const val CLOSE_GRACE_MS = 2_000L
         // How often a start checks for an abandon that came before its node contact could see it.
@@ -38,6 +41,13 @@ class WalletService(private val context: Context, private val configuredProxy: S
 
     private var observer: Observer? = null
     private var listener: MyWalletListener? = null
+
+    /**
+     * Called when a store, add or key read had to abort the node requests of a refresh RPC that did not end
+     * (see [atRest]). That wallet makes no request again: the caller restarts the session (MoneroKit does).
+     */
+    @Volatile
+    var onNodeRequestsAborted: (() -> Unit)? = null
 
     // The peer wallet2 connects to: the node (WalletManager.getDaemonAddress(): resolved ip:port), or the
     // numeric proxy address when a proxy is set. NodeSockets resolves it, so it is never a node name.
@@ -49,6 +59,9 @@ class WalletService(private val context: Context, private val configuredProxy: S
     // The wallet a start is contacting the node with (its init and connection check), so an abandon can
     // abort that contact (abortNodeContact).
     private val nodeContact = NodeContact<Wallet> { if (abortRequests(it)) Timber.d("start: node contact aborted") }
+
+    // A broadcast in flight, which a stop waits for instead of aborting it (see CommitGate).
+    private val commitGate = CommitGate<Wallet>()
 
     // Set while quiesceRefresh() winds a pass down; its callbacks would report an interrupted pass as synced.
     @Volatile
@@ -272,12 +285,16 @@ class WalletService(private val context: Context, private val configuredProxy: S
      */
     private inline fun <T> atRest(wallet: Wallet, block: () -> T): T {
         if (refreshingWallet !== wallet) return block()
-        val rescue = daemonAddress?.let { cutConnectionAfter(it, QUIESCE_GRACE_MS) }
+        // No socket cut: a cut inside the TLS handshake makes wallet2 retry in plain text, and it stays plain
+        // (bug 3). An RPC that does not end is aborted instead, and the session restarts.
+        val aborted = AtomicBoolean(false)
+        val rescue = abortRequestsAfter(wallet, RESCUE_ABORT_MS, aborted)
         try {
             try {
                 quiesceRefresh(wallet)
             } finally {
-                rescue?.interrupt()
+                rescue.interrupt()
+                rescue.join()
             }
             // The scan may have added subaddresses; at rest, nothing else changes the table.
             knownSubaddressCount = wallet.getNumSubaddresses(0)
@@ -287,8 +304,13 @@ class WalletService(private val context: Context, private val configuredProxy: S
             // Unpublished meanwhile: the wallet is closing, and a resumed pass would make the close wait for
             // its RPC. The close brings it to rest anyway.
             if (this.wallet === wallet) {
-                wallet.setOffline(false)
-                wallet.startRefresh()
+                if (aborted.get()) {
+                    // Every request of this wallet fails now: no resume. A new session connects again.
+                    onNodeRequestsAborted?.invoke()
+                } else {
+                    wallet.setOffline(false)
+                    wallet.startRefresh()
+                }
             }
         }
     }
@@ -316,19 +338,10 @@ class WalletService(private val context: Context, private val configuredProxy: S
     }
 
     /**
-     * Drops the connection to the node so the next RPC dials a fresh one. A request stuck on a dead
-     * connection (network change, NAT timeout, a node that stopped answering) fails now instead of after
-     * wallet2's 3.5 min timeout, and the refresh pass retries on the new connection.
-     */
-    fun recycleConnection(): Int {
-        val daemon = daemonAddress ?: return 0
-        return NodeSockets.abort(daemon).also { Timber.d("recycled %d node connection(s)", it) }
-    }
-
-    /**
      * Returns once the wallet is closed, or after at most QUIESCE_GRACE_MS + CLOSE_GRACE_MS: a close still
      * running then finishes in the background, and [WalletClosings] holds back a reopen of the same wallet
-     * until it is done. The caller (a wallet switch, a node change) is never held for a stuck RPC.
+     * until it is done. The caller (a wallet switch, a node change) is never held for a stuck RPC. A
+     * broadcast in flight is neither aborted nor cut: the close waits for it (see [CommitGate]).
      */
     fun stop() {
         Timber.d("stop() listener: $listener")
@@ -343,11 +356,18 @@ class WalletService(private val context: Context, private val configuredProxy: S
         if (closing != null) {
             val name = closing.name
             val daemon = daemonAddress
+            // A broadcast in flight is never aborted or cut: the node may already have the transaction, and
+            // a failed commit would invite a second send. No commit begins on this wallet from here on.
+            val committing = commitGate.close(closing)
+            // Only a single-transaction commit: wallet2 sends a split transfer one by one, and offline mode
+            // would fail the ones after the first.
+            val holdsNewConnections = if (committing == 1L) refuseNewConnections(closing) else null
             // First, before the close waits on the node and before the caller moves on (Use Tor on opens
             // the next wallet on Tor's route): the request in flight fails now, and nothing of this wallet
             // connects again. The close thread has not started, so the native wallet is still open.
-            val aborted = abortRequests(closing)
-            if (aborted) Timber.d("stop: %s node requests aborted", name)
+            val aborted = committing == 0L && abortRequests(closing)
+            if (committing > 0) Timber.d("stop: %s waits for its broadcast to return", name)
+            else if (aborted) Timber.d("stop: %s node requests aborted", name)
             val closed = WalletClosings.begin(name)
             thread(name = "wallet-close") {
                 try {
@@ -356,19 +376,28 @@ class WalletService(private val context: Context, private val configuredProxy: S
                         // Barrier: getters that read the wallet before it was unpublished are done with it.
                         walletLock.write {}
                         try {
+                            // The broadcast has returned: now nothing of this wallet reaches the node again.
+                            holdsNewConnections?.join()
+                            val abortedNow = aborted || committing > 0 && abortRequests(closing)
+                            if (committing > 0 && abortedNow) Timber.d("stop: %s broadcast returned, node requests aborted", name)
                             // Aborted: no request waits on the node, so the close needs no rescue cut.
-                            closeWallet(closing, daemon.takeUnless { aborted })
+                            closeWallet(closing, daemon.takeUnless { abortedNow })
                         } finally {
                             quiescing = false
                             if (refreshingWallet === closing) refreshingWallet = null
                         }
                     }
                 } finally {
+                    commitGate.closed(closing)
                     WalletClosings.end(name, closed)
                 }
             }
             if (!closed.await(QUIESCE_GRACE_MS, TimeUnit.MILLISECONDS)) {
-                if (aborted) {
+                if (committing > 0) {
+                    // The close waits for the commit, at most wallet2's RPC timeout. A reopen of this wallet
+                    // waits for the close (WalletClosings).
+                    Timber.w("stop: %s busy after %d ms, a broadcast is in flight, nothing aborted or cut", name, QUIESCE_GRACE_MS)
+                } else if (aborted) {
                     // Nothing waits on the node any more: a store or the end of a refresh pass. A cut
                     // would only hit other connects of this process (built-in Tor's relays).
                     Timber.w("stop: %s busy after %d ms, requests aborted, nothing cut", name, QUIESCE_GRACE_MS)
@@ -384,6 +413,19 @@ class WalletService(private val context: Context, private val configuredProxy: S
             }
         }
         running = false
+    }
+
+    /**
+     * Offline mode for [closing] while its broadcast is in flight: wallet2 makes no new connection (its HTTP
+     * client stops connecting at once), and the connection the broadcast uses finishes it (wallet2 waits for
+     * the request on its daemon mutex, then disconnects). On a thread, as that wait can last the request.
+     */
+    private fun refuseNewConnections(closing: Wallet): Thread = thread(name = "wallet-close-offline") {
+        try {
+            closing.setOffline(true)
+        } catch (e: Throwable) {
+            Timber.w(e, "stop: offline mode failed")
+        }
     }
 
     private fun closeWallet(closing: Wallet, daemon: String?) {
@@ -423,6 +465,25 @@ class WalletService(private val context: Context, private val configuredProxy: S
                 if (cancelled() && abortNodeContact()) return@thread
             }
         } catch (_: InterruptedException) {
+        }
+    }
+
+    /**
+     * After [delayMs], aborts [wallet]'s node requests (sticky) and sets [aborted]; until interrupted. Only
+     * when the abort call fails, it cuts the node connections instead.
+     */
+    private fun abortRequestsAfter(wallet: Wallet, delayMs: Long, aborted: AtomicBoolean): Thread = thread(name = "wallet-rescue") {
+        try {
+            Thread.sleep(delayMs)
+        } catch (_: InterruptedException) {
+            return@thread
+        }
+        if (abortRequests(wallet)) {
+            aborted.set(true)
+            Timber.w("refresh busy after %d ms, node requests aborted: the session restarts", delayMs)
+        } else {
+            val cut = daemonAddress?.let { NodeSockets.abort(it, connecting = true) } ?: 0
+            Timber.w("refresh busy after %d ms, the abort failed, cut %d node connection(s)", delayMs, cut)
         }
     }
 
@@ -737,25 +798,40 @@ class WalletService(private val context: Context, private val configuredProxy: S
                     throw e
                 }
             }
-            val success = pendingTransaction.commit("", true)
+            val txCount = pendingTransaction.txCount
+            // A stop that came first: the wallet is closing, so nothing goes out.
+            if (!commitGate.begin(wallet, txCount)) {
+                Timber.w("SEND TX for wallet: %s refused, the wallet is closing", wallet.name)
+                wallet.disposePendingTransaction()
+                throw TransactionNotSentException()
+            }
+            val success = try {
+                pendingTransaction.commit("", true)
+            } finally {
+                commitGate.end(wallet)
+            }
 
             if (success) {
-                wallet.disposePendingTransaction()
-                if (!notes.isNullOrEmpty()) {
-                    wallet.setUserNote(txId, notes)
-                }
+                // It went out: nothing after this may report the send as failed.
+                try {
+                    wallet.disposePendingTransaction()
+                    if (!notes.isNullOrEmpty()) {
+                        wallet.setUserNote(txId, notes)
+                    }
 
-                // commit() restarts refresh, so a pass may already be running
-                val rc = storeWalletSafely()
-                Timber.d("wallet stored: %s with rc=%b", wallet.name, rc)
+                    // commit() restarts refresh, so a pass may already be running
+                    val rc = storeWalletSafely()
+                    Timber.d("wallet stored: %s with rc=%b", wallet.name, rc)
+                } catch (e: Exception) {
+                    Timber.w(e, "send: after the broadcast of %s", txId)
+                }
                 listener?.updated = true
                 signed
             } else {
                 val error = pendingTransaction.getErrorString()
+                val left = pendingTransaction.txCount
                 wallet.disposePendingTransaction()
-                // wallet2 (PendingTransactionImpl::commit): "transaction <id> was rejected by daemon with status: ...".
-                if ("was rejected by daemon" in error) throw TransactionRejectedException("Send Transaction failed: $error")
-                throw IllegalStateException("Send Transaction failed: $error")
+                throw commitFailure(error, txCount, left)
             }
         }
     }
@@ -830,4 +906,51 @@ internal fun <W : Any, T : Any> contactNode(
     val error = outcome.exceptionOrNull()
     if (error != null && (error !is Exception || !aborted)) throw error
     return if (aborted) null else outcome.getOrNull()
+}
+
+/**
+ * Keeps a stop from aborting or cutting a broadcast in flight. An abort or a cut during wallet2's commit can
+ * land after the node took the transaction: commit() then says "no connection to daemon" for a transaction
+ * that went out, and a retry pays twice. A send calls [begin] right before the commit and [end] after it;
+ * stop() calls [close]. A stop that finds a commit in flight waits for it, and a commit that would begin on
+ * a closing wallet is refused (nothing goes out). Wallets are compared by identity.
+ */
+internal class CommitGate<W : Any> {
+    private var committing: W? = null
+    private var committingTxCount = 0L
+    private val closing = ArrayList<W>()
+
+    /** A send is about to commit [txCount] transaction(s) of [wallet]. False when [wallet] is closing: do not commit. */
+    @Synchronized
+    fun begin(wallet: W, txCount: Long): Boolean {
+        if (closing.any { it === wallet }) return false
+        committing = wallet
+        committingTxCount = txCount
+        return true
+    }
+
+    /** The commit that [begin] let through has returned. */
+    @Synchronized
+    fun end(wallet: W) {
+        if (committing === wallet) {
+            committing = null
+            committingTxCount = 0
+        }
+    }
+
+    /**
+     * [wallet] is closing: no commit begins on it from now on. Returns how many transactions its commit in
+     * flight broadcasts, 0 when none is in flight.
+     */
+    @Synchronized
+    fun close(wallet: W): Long {
+        if (closing.none { it === wallet }) closing += wallet
+        return if (committing === wallet) committingTxCount.coerceAtLeast(1) else 0
+    }
+
+    /** [wallet] is closed: forget it. */
+    @Synchronized
+    fun closed(wallet: W) {
+        closing.removeAll { it === wallet }
+    }
 }
