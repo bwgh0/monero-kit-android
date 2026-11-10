@@ -12,6 +12,7 @@ import io.horizontalsystems.monerokit.model.WalletManager
 import io.horizontalsystems.monerokit.util.Helper
 import io.horizontalsystems.monerokit.util.NetCipherHelper
 import io.horizontalsystems.monerokit.util.NodeSockets
+import io.horizontalsystems.monerokit.util.TlsRoots
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -22,7 +23,16 @@ import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
 import kotlin.concurrent.write
 
-class WalletService(private val context: Context, private val configuredProxy: String? = null) {
+/**
+ * [requireVerifiedTls]: wallet2 reaches the node over TLS only, with a certificate that chains to [TlsRoots]
+ * and names the node's host; a handshake that fails, stalls or is closed never falls back to plain HTTP.
+ * False keeps wallet2's autodetect (TLS first, any certificate, plain HTTP when TLS fails).
+ */
+class WalletService(
+    private val context: Context,
+    private val configuredProxy: String? = null,
+    private val requireVerifiedTls: Boolean = false
+) {
 
     companion object {
         var running: Boolean = false
@@ -573,8 +583,10 @@ class WalletService(private val context: Context, private val configuredProxy: S
     }
 
     private fun initWallet(wallet: Wallet, trustNode: Boolean, restoreHeight: Long?) {
-        Timber.d("Using daemon %s", daemonAddress)
-        check(wallet.init(0, activeProxy)) { "Wallet connection initialization failed" }
+        Timber.d("Using daemon %s, %s", daemonAddress, if (requireVerifiedTls) "verified TLS required" else "TLS autodetect")
+        // No roots, no connection: without them wallet2 would check against a CA store Android's OpenSSL lacks.
+        if (requireVerifiedTls) check(TlsRoots.ensure(context)) { "The TLS roots are not available" }
+        check(wallet.init(0, activeProxy, requireVerifiedTls)) { "Wallet connection initialization failed" }
         // A cache stored before its first scan (height 1) opens as a brand new wallet, and init() then moves
         // the scan start to the chain tip: the wallet would never see its history. Put the start back.
         if (restoreHeight != null) {

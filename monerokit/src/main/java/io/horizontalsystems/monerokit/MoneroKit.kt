@@ -826,9 +826,10 @@ class MoneroKit(
             walletPassword: String,
             node: String,
             trustNode: Boolean,
-            proxyAddress: String? = null
+            proxyAddress: String? = null,
+            requireVerifiedTls: Boolean = false
         ): MoneroKit {
-            return getInstance(context, seed.toElectrum(), restoreDateOrHeight, walletId, walletPassword, node, trustNode, proxyAddress)
+            return getInstance(context, seed.toElectrum(), restoreDateOrHeight, walletId, walletPassword, node, trustNode, proxyAddress, requireVerifiedTls)
         }
 
         fun getInstance(
@@ -839,11 +840,16 @@ class MoneroKit(
             walletPassword: String,
             node: String,
             trustNode: Boolean,
-            proxyAddress: String? = null
+            proxyAddress: String? = null,
+            /**
+             * The node must answer over TLS with a certificate that verifies (no plain-HTTP fallback), as iOS
+             * does for the Monero One nodes. False: wallet2's TLS autodetect.
+             */
+            requireVerifiedTls: Boolean = false
         ): MoneroKit {
             // The kit uses the Electrum form only: a BIP39 seed is converted (PBKDF2) once, here.
             val kitSeed = if (seed is Seed.Bip39) seed.toElectrum() else seed
-            val walletService = WalletService(context, proxyAddress)
+            val walletService = WalletService(context, proxyAddress, requireVerifiedTls)
             val restoreHeight = getHeight(restoreDateOrHeight)
 
             NetCipherHelper.createInstance(context)
