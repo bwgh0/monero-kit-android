@@ -113,6 +113,18 @@ class MoneroKit(
     // Set by release(): the caller has dropped this instance, so it never starts again.
     @Volatile
     private var released = false
+
+    /**
+     * False when this kit's connection route is out of date (Use Tor turned on after the kit was made): a
+     * start then gives up as for [abandonStart], before it opens the wallet, before setDaemon, and while it
+     * contacts the node (polled every 250 ms with the abandon). Read on the start's thread: keep it cheap.
+     */
+    @Volatile
+    var startAllowed: () -> Boolean = { true }
+
+    // An abandoned start, or one on a stale route: it gives up, keeps syncState at Connecting and reports
+    // no error (an error would start a node failover).
+    private fun abandoned(): Boolean = stopRequested || !runCatching { startAllowed() }.getOrDefault(false)
     private var savingState = AtomicBoolean(false)
     private var synced = false
     private var lastStoreHeight: Long = 0
@@ -196,16 +208,16 @@ class MoneroKit(
 
             try {
                 // Abandoned before it began: open nothing and contact no node. syncState stays Connecting.
-                if (stopRequested) return
+                if (abandoned()) return
 
                 var kitState = KitManager.checkAndGetInitialState(kitId)
 
-                while (kitState == KitState.Waiting && !stopRequested) {
+                while (kitState == KitState.Waiting && !abandoned()) {
                     delay(1000)
                     kitState = KitManager.checkAndGetState(kitId)
                 }
 
-                if (kitState == KitState.Running && !stopRequested) {
+                if (kitState == KitState.Running && !abandoned()) {
                     _syncStateFlow.update {
                         SyncState.Connecting(false)
                     }
@@ -267,8 +279,8 @@ class MoneroKit(
         try {
             // A close of this same wallet may still be finishing in the background (WalletService.stop()).
             // A stop() arriving meanwhile must not queue behind that wait: the start gives way to it.
-            if (!WalletClosings.awaitSuspending(walletId, REOPEN_WAIT_MS) { stopRequested }) {
-                if (!stopRequested) {
+            if (!WalletClosings.awaitSuspending(walletId, REOPEN_WAIT_MS) { abandoned() }) {
+                if (!abandoned()) {
                     _syncStateFlow.update { SyncState.NotSynced(SyncError.StartError("Wallet is still closing")) }
                 }
                 return false
@@ -302,7 +314,7 @@ class MoneroKit(
 
             ensureRequiredSubaddresses()
 
-            if (stopRequested) {
+            if (abandoned()) {
                 walletService.stop()
                 return false
             }
@@ -311,23 +323,23 @@ class MoneroKit(
             WalletManager.getInstance().setDaemon(selectedNode)
 
             // An abandon during setDaemon() had no connection to cut: the service learns the node in start().
-            if (stopRequested) {
+            if (abandoned()) {
                 walletService.stop()
                 return false
             }
 
-            val status = walletService.start(wallet, trustNode, restoreHeight) { stopRequested }
+            val status = walletService.start(wallet, trustNode, restoreHeight) { abandoned() }
 
             if (status == null || !status.isOk) {
                 // an abandoned start failed because its connection was cut, not because of the node
-                if (!stopRequested) {
+                if (!abandoned()) {
                     _syncStateFlow.update { SyncState.NotSynced(SyncError.StartError(status?.toString() ?: "Wallet is NULL")) }
                 }
                 return false
             }
             return true
         } catch (ex: Exception) {
-            if (!stopRequested) {
+            if (!abandoned()) {
                 _syncStateFlow.update { SyncState.NotSynced(SyncError.StartError(ex.message ?: ex.javaClass.simpleName)) }
             }
             // A wallet left open keeps its keys file locked: the next open of it would fail as "Invalid
