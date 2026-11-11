@@ -125,6 +125,15 @@ class MoneroKit(
     @Volatile
     var startAllowed: () -> Boolean = { true }
 
+    /**
+     * Runs before each try again of a start that failed at its node check, and before a session restart
+     * opens the wallet again; never before a first start. The wallet is closed then, so it cuts no wallet
+     * connection. On the start's thread, under the start lock: keep it short. A throw is logged and the start
+     * goes on. The app closes built-in Tor's onion circuits to the node here (a stuck one gets every retry).
+     */
+    @Volatile
+    var beforeRetry: () -> Unit = {}
+
     // Session restarts (recycleConnection, an aborted rescue), one at a time.
     private val restarts = RestartRequests()
     private val restartScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -467,7 +476,7 @@ class MoneroKit(
                     _syncStateFlow.update { SyncState.Connecting(false) }
                     return
                 }
-                started = startInternal()
+                started = startAgain()
                 Timber.d("kit(%s): session restarted: %b", walletId, started)
                 // The wallet is closed now. Before restarts, wallet2 kept retrying the node by itself.
                 if (!started && startFailedAtNode && !abandoned() && !released) {
@@ -495,13 +504,19 @@ class MoneroKit(
         }
         Timber.d("kit(%s): session restart, try %d", walletId, tries + 1)
         try {
-            started = startInternal()
+            started = startAgain()
             Timber.d("kit(%s): session restarted: %b", walletId, started)
             started || !startFailedAtNode || abandoned() || released
         } finally {
             if (!started) stopRequested = false
         }
     }
+
+    // A start of a retry or a session restart: [beforeRetry] first.
+    private suspend fun startAgain(): Boolean = runBeforeStart(
+        hook = beforeRetry,
+        failed = { Timber.w(it, "kit(%s): the step before the retry failed", walletId) },
+    ) { startInternal() }
 
     /**
      * [priority]: wallet2's fee priority. Default lets wallet2 pick (Low while the pool is quiet).

@@ -101,3 +101,16 @@ internal class RestartRetry(
 internal fun retriesFailedStart(status: Wallet.Status?): Boolean =
     status != null && status.status == Wallet.StatusEnum.Status_Ok &&
         status.connectionStatus == Wallet.ConnectionStatus.ConnectionStatus_Disconnected
+
+/**
+ * Runs [hook], then [start]: the step before a retry or a session restart (MoneroKit.beforeRetry), then the
+ * start. A throw from [hook] goes to [failed], and the start still runs.
+ */
+internal inline fun <T> runBeforeStart(hook: () -> Unit, failed: (Exception) -> Unit, start: () -> T): T {
+    try {
+        hook()
+    } catch (e: Exception) {
+        failed(e)
+    }
+    return start()
+}
