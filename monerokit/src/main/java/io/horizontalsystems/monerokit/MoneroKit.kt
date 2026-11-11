@@ -785,25 +785,19 @@ class MoneroKit(
                     lastStoreHeight = walletHeight
                 }
             }
-            val remainingBlocks = daemonHeight - walletHeight
-
             if (firstBlock == 0L) {
                 firstBlock = walletHeight
             }
+            val (progress, remainingBlocks) = SyncProgress.of(daemonHeight, walletHeight, firstBlock, restoreHeight)
 
             Timber.i(
-                "firstBlock: %d, daemonHeight: %d, walletHeight: %d, remainingBlocks: %d",
+                "firstBlock: %d, restoreHeight: %d, daemonHeight: %d, walletHeight: %d, remainingBlocks: %d",
                 firstBlock,
+                restoreHeight,
                 daemonHeight,
                 walletHeight,
                 remainingBlocks
             )
-            val totalBlocks = daemonHeight - firstBlock
-            val progress: Double = if (totalBlocks > 0) {
-                1 - remainingBlocks.toDouble() / totalBlocks
-            } else {
-                1.0
-            }
 
             _syncStateFlow.update {
                 SyncState.Syncing(progress, remainingBlocks)
