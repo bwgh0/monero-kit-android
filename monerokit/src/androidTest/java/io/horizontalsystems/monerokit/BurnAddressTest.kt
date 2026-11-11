@@ -120,9 +120,9 @@ class BurnAddressTest {
     }
 
     /**
-     * The kit refuses a transfer to a burn address on every entry. Then wallet2 on its own, past the kit: its
-     * build to the burn address and the abbey address (logged; a build that succeeds broadcasts on regtest
-     * only, no real funds).
+     * The kit refuses a transfer to a burn address on every entry, and 0 never means "send all". Then wallet2
+     * on its own, past the kit: its build to the burn address, the abbey address and amount 0 (logged; a build
+     * that succeeds broadcasts on regtest only, no real funds).
      */
     @Test
     fun regtestBuildToBurnAddress() {
@@ -152,6 +152,11 @@ class BurnAddressTest {
             assertThrows(BurnAddressException::class.java) { kit.send(amount, address, null) }
             assertThrows(BurnAddressException::class.java) { kit.estimateFee(amount, address, null) }
         }
+        // 0 is never "send all", nor is the sweep marker as an amount.
+        assertThrows(IllegalArgumentException::class.java) { kit.prepareSend(0, own, null) }
+        assertThrows(IllegalArgumentException::class.java) { kit.send(0, own, null) }
+        assertThrows(IllegalArgumentException::class.java) { kit.prepareSend(-1, own, null) }
+        assertThrows(IllegalArgumentException::class.java) { kit.prepareSend(Long.MAX_VALUE, own, null) }
         // A normal transfer to a real address still builds.
         val normal = kit.prepareSend(amount, own, null)
         assertEquals(amount, normal.amount)
@@ -176,10 +181,11 @@ class BurnAddressTest {
             ok
         }!!
 
+        val zeroBuilt = rawBuild("amount 0 to own address", own, 0)
         val abbeyBuilt = rawBuild("abbey address", abbey, amount)
         // Regtest only: no real funds. Shows that the node takes it too.
         val burnBuilt = rawBuild("canonical burn address (broadcast on regtest)", burn, amount, commit = true)
-        Log.i(TAG, "RESULT regtest: burn built=$burnBuilt abbey built=$abbeyBuilt")
+        Log.i(TAG, "RESULT regtest: burn built=$burnBuilt abbey built=$abbeyBuilt amount-0 built=$zeroBuilt")
 
         runBlocking { kit.stop() }
         assertTrue(WalletClosings.await(walletId, CLOSE_WAIT_MS))

@@ -778,7 +778,7 @@ class WalletService(
 
             wallet.disposePendingTransaction()
             // MoneroKit checks first; this holds for any other caller.
-            SendChecks.checkDestination(txData.destination)
+            SendChecks.check(txData.amount, txData.destination, sweepAll = txData.amount == Wallet.SWEEP_ALL)
             txData.createPocketChange(wallet)
 
             val pendingTransaction = wallet.createTransaction(txData)

@@ -520,7 +520,7 @@ class MoneroKit(
         priority: PendingTransaction.Priority = PendingTransaction.Priority.Priority_Medium,
         beforeCommit: ((SignedTransaction) -> Unit)? = null
     ): SignedTransaction {
-        SendChecks.checkDestination(address)
+        SendChecks.check(amount, address, sweepAll)
         val txData = buildTxData(amount, address, memo, sweepAll, priority)
 
         return walletService.send(txData, memo, beforeCommit)
@@ -538,7 +538,7 @@ class MoneroKit(
         sweepAll: Boolean = false,
         priority: PendingTransaction.Priority = PendingTransaction.Priority.Priority_Medium
     ): SignedTransaction {
-        SendChecks.checkDestination(address)
+        SendChecks.check(amount, address, sweepAll)
         return walletService.prepare(buildTxData(amount, address, memo, sweepAll, priority))
     }
 

@@ -9,9 +9,26 @@ class BurnAddressException : IllegalArgumentException("This is a burn address. N
  */
 internal object SendChecks {
 
+    // Wallet.SWEEP_ALL. As an amount, wallet2's Java side reads it as "send all".
+    private const val SWEEP_ALL = Long.MAX_VALUE
+
     /** Throws when [address] does not decode, or has a burn key. */
     fun checkDestination(address: String) {
         val decoded = MoneroAddress.decode(address) ?: throw IllegalArgumentException("Invalid address")
         if (decoded.hasBurnKey) throw BurnAddressException()
+    }
+
+    /**
+     * Throws unless [amount] is a real amount: 0 (or less) never means "send all", and neither does the
+     * sweep marker. Only [sweepAll] sends all.
+     */
+    fun checkAmount(amount: Long, sweepAll: Boolean) {
+        if (sweepAll) return
+        if (amount <= 0L || amount >= SWEEP_ALL) throw IllegalArgumentException("Invalid amount")
+    }
+
+    fun check(amount: Long, address: String, sweepAll: Boolean) {
+        checkDestination(address)
+        checkAmount(amount, sweepAll)
     }
 }

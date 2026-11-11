@@ -152,6 +152,22 @@ class MoneroAddressTest {
         }
     }
 
+    @Test
+    fun `zero never means send all`() {
+        assertThrows(IllegalArgumentException::class.java) { SendChecks.checkAmount(0, sweepAll = false) }
+        assertThrows(IllegalArgumentException::class.java) { SendChecks.checkAmount(-1, sweepAll = false) }
+        assertThrows(IllegalArgumentException::class.java) { SendChecks.checkAmount(Long.MIN_VALUE, sweepAll = false) }
+        // The sweep marker as an amount would turn a transfer into a sweep.
+        assertThrows(IllegalArgumentException::class.java) { SendChecks.checkAmount(Long.MAX_VALUE, sweepAll = false) }
+        SendChecks.checkAmount(1, sweepAll = false)
+        SendChecks.checkAmount(Long.MAX_VALUE - 1, sweepAll = false)
+        // Only sweepAll sends all; its amount is ignored.
+        SendChecks.checkAmount(0, sweepAll = true)
+        SendChecks.check(1, TestAddresses.VELVET, sweepAll = false)
+        assertThrows(IllegalArgumentException::class.java) { SendChecks.check(0, TestAddresses.VELVET, sweepAll = false) }
+        assertThrows(BurnAddressException::class.java) { SendChecks.check(0, TestAddresses.CANONICAL_BURN, sweepAll = true) }
+    }
+
     private fun littleEndian(n: BigInteger): ByteArray {
         val bigEndian = n.toByteArray()
         val out = ByteArray(32)
