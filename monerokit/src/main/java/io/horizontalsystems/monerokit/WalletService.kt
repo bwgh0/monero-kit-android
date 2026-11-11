@@ -777,6 +777,8 @@ class WalletService(
             Timber.d("CREATE TX for wallet: %s", wallet.name)
 
             wallet.disposePendingTransaction()
+            // MoneroKit checks first; this holds for any other caller.
+            SendChecks.checkDestination(txData.destination)
             txData.createPocketChange(wallet)
 
             val pendingTransaction = wallet.createTransaction(txData)

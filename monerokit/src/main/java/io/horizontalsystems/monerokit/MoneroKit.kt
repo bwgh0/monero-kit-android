@@ -520,6 +520,7 @@ class MoneroKit(
         priority: PendingTransaction.Priority = PendingTransaction.Priority.Priority_Medium,
         beforeCommit: ((SignedTransaction) -> Unit)? = null
     ): SignedTransaction {
+        SendChecks.checkDestination(address)
         val txData = buildTxData(amount, address, memo, sweepAll, priority)
 
         return walletService.send(txData, memo, beforeCommit)
@@ -536,7 +537,10 @@ class MoneroKit(
         memo: String?,
         sweepAll: Boolean = false,
         priority: PendingTransaction.Priority = PendingTransaction.Priority.Priority_Medium
-    ): SignedTransaction = walletService.prepare(buildTxData(amount, address, memo, sweepAll, priority))
+    ): SignedTransaction {
+        SendChecks.checkDestination(address)
+        return walletService.prepare(buildTxData(amount, address, memo, sweepAll, priority))
+    }
 
     /** The transaction [prepareSend] built for [prepared] still waits to go out. */
     fun isPrepared(prepared: SignedTransaction): Boolean = walletService.isPrepared(prepared)
@@ -559,6 +563,7 @@ class MoneroKit(
         sweepAll: Boolean = false,
         priority: PendingTransaction.Priority = PendingTransaction.Priority.Priority_Medium
     ): Long {
+        SendChecks.checkDestination(address)
         val txData = buildTxData(amount, address, memo, sweepAll, priority)
 
         return walletService.estimateFee(txData)
@@ -930,11 +935,20 @@ class MoneroKit(
             return keys.isFile && WalletManager.getInstance().verifyWalletPassword(keys.absolutePath, WalletFilePassword.LEGACY, true)
         }
 
+        /**
+         * Throws unless [address] has no burn key ([BurnAddressException], see [MoneroAddress]) and wallet2
+         * accepts it on the wallet's network. wallet2 0.18.5.x also refuses burn keys; the kit does not rely
+         * on that.
+         */
         fun validateAddress(address: String) {
+            SendChecks.checkDestination(address)
             if (!Wallet.isAddressValid(address)) {
                 throw IllegalArgumentException("Invalid address")
             }
         }
+
+        /** True when [address] has a burn key (see [MoneroAddress]). Pure: no wallet2. */
+        fun isBurnAddress(address: String): Boolean = MoneroAddress.isBurnAddress(address)
 
         fun validatePrivateViewKey(privateViewKey: String, address: String) {
             val error = Wallet.isPrivateViewKeyValid(privateViewKey, address)
