@@ -317,7 +317,7 @@ object CakeWalletStyleConverter {
     /**
      * Encode Monero mnemonic from spend key (following Monero's algorithm)
      */
-    internal fun encodeMoneroMnemonic(spendKey: ByteArray): List<String> {
+    private fun encodeMoneroMnemonic(spendKey: ByteArray): List<String> {
         if (spendKey.size != 32) {
             throw IllegalArgumentException("Spend key must be 32 bytes")
         }

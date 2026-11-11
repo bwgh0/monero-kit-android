@@ -39,6 +39,13 @@ class SeedPassphraseTest {
 
     private fun unhex(hex: String) = ByteArray(hex.length / 2) { hex.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
 
+    /** The kit's private bytes_to_words for English (reflection, as the app's PaymentLinkV2Test reads it). */
+    @Suppress("UNCHECKED_CAST")
+    private fun encodeMoneroMnemonic(key: ByteArray): List<String> = CakeWalletStyleConverter::class.java
+        .getDeclaredMethod("encodeMoneroMnemonic", ByteArray::class.java)
+        .apply { isAccessible = true }
+        .invoke(CakeWalletStyleConverter, key) as List<String>
+
     // MARK: - sc_sub
 
     /** ref10 sc_sub is (a - b) mod l, canonical, for any 32-byte inputs: unreduced keys and hashes >= l. */
@@ -123,7 +130,7 @@ class SeedPassphraseTest {
         )
         // The effective words encode the iOS golden spend key (hex of the 32 bytes in order).
         val key = unhex("f16587f6d1a232ba75f45cef51ccb452d0a883698aa6d17914717e3e518a9b0f")
-        assertEquals(words, CakeWalletStyleConverter.encodeMoneroMnemonic(key))
+        assertEquals(words, encodeMoneroMnemonic(key))
     }
 
     @Test

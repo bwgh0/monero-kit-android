@@ -92,7 +92,14 @@ class SeedPassphraseNativeTest {
         }
     }
 
-    private fun englishWords(key: ByteArray) = CakeWalletStyleConverter.encodeMoneroMnemonic(key).joinToString(" ")
+    /** The kit's private bytes_to_words for English (reflection, as the app's PaymentLinkV2Test reads it). */
+    @Suppress("UNCHECKED_CAST")
+    private fun encodeMoneroMnemonic(key: ByteArray): List<String> = CakeWalletStyleConverter::class.java
+        .getDeclaredMethod("encodeMoneroMnemonic", ByteArray::class.java)
+        .apply { isAccessible = true }
+        .invoke(CakeWalletStyleConverter, key) as List<String>
+
+    private fun englishWords(key: ByteArray) = encodeMoneroMnemonic(key).joinToString(" ")
 
     // MARK: - Goldens
 
