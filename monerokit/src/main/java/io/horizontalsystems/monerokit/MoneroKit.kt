@@ -129,8 +129,13 @@ class MoneroKit(
     private val restarts = RestartRequests()
     private val restartScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // A session restart whose start failed is tried again with backoff, until a start works or a stop.
+    // A start or session restart that failed at its node check is tried again with backoff, until a start
+    // works, a try fails for another reason, or a stop.
     private val restartRetry = RestartRetry(restartScope) { tries -> retryStart(tries) }
+
+    // The last start failed at its node check (retriesFailedStart): only that failure is tried again.
+    @Volatile
+    private var startFailedAtNode = false
 
     // An abandoned start, or one on a stale route: it gives up, keeps syncState at Connecting and reports
     // no error (an error would start a node failover).
@@ -232,6 +237,13 @@ class MoneroKit(
                         SyncState.Connecting(false)
                     }
                     started = startInternal()
+                    // The node did not answer the check (a slow first onion circuit): the wallet is closed, and
+                    // before this nothing tried again for a node the user picked. Same node and route, as iOS,
+                    // whose wallet2 keeps trying.
+                    if (!started && startFailedAtNode && !abandoned() && !released) {
+                        Timber.w("kit(%s): start failed at the node check, it is tried again", walletId)
+                        restartRetry.schedule()
+                    }
                 }
             } finally {
                 // The abandon is used up by this start, so a later start of this kit runs.
@@ -288,6 +300,7 @@ class MoneroKit(
 
     private suspend fun startInternal(): Boolean {
         checkedWalletFilePrimaryAddress = null
+        startFailedAtNode = false
         try {
             // A close of this same wallet may still be finishing in the background (WalletService.stop()).
             // A stop() arriving meanwhile must not queue behind that wait: the start gives way to it.
@@ -349,6 +362,7 @@ class MoneroKit(
             if (status == null || !status.isOk) {
                 // an abandoned start failed because its connection was cut, not because of the node
                 if (!abandoned()) {
+                    startFailedAtNode = retriesFailedStart(status)
                     _syncStateFlow.update { SyncState.NotSynced(SyncError.StartError(status?.toString() ?: "Wallet is NULL")) }
                 }
                 return false
@@ -410,6 +424,15 @@ class MoneroKit(
     }
 
     /**
+     * The node rejects the wallet's login (wallet2 reports that as no connection, the same as a node that
+     * does not answer): a start that failed at its node check is not tried again. The next start or session
+     * restart that fails at the node check tries again.
+     */
+    fun cancelStartRetry() {
+        restartRetry.cancel()
+    }
+
+    /**
      * A clean restart of the wallet session: WalletService.stop() (the requests in flight are aborted, a
      * broadcast in flight is waited for, the cache is stored, the wallet closes), then the same start path
      * as start(). The new wallet2 object connects with TLS autodetect again. syncState keeps its value, and
@@ -447,7 +470,7 @@ class MoneroKit(
                 started = startInternal()
                 Timber.d("kit(%s): session restarted: %b", walletId, started)
                 // The wallet is closed now. Before restarts, wallet2 kept retrying the node by itself.
-                if (!started && !abandoned() && !released) {
+                if (!started && startFailedAtNode && !abandoned() && !released) {
                     Timber.w("kit(%s): session restart failed, it is tried again", walletId)
                     restartRetry.schedule()
                 }
@@ -458,9 +481,10 @@ class MoneroKit(
     }
 
     /**
-     * One retry of a failed session restart ([RestartRetry]): the same start path as start(). True when no
-     * further try is needed: the wallet started, or the kit was started, stopped, released or abandoned
-     * meanwhile (that caller owns the next start).
+     * One retry of a start or session restart that failed at its node check ([RestartRetry]): the same start
+     * path as start(). True when no further try is needed: the wallet started, the try failed for a reason
+     * other than the node check (a wallet or file error is not tried again), or the kit was started,
+     * stopped, released or abandoned meanwhile (that caller owns the next start).
      */
     private suspend fun retryStart(tries: Int): Boolean = startStopMutex.withLock {
         if (started || released) return@withLock true
@@ -473,7 +497,7 @@ class MoneroKit(
         try {
             started = startInternal()
             Timber.d("kit(%s): session restarted: %b", walletId, started)
-            started || abandoned() || released
+            started || !startFailedAtNode || abandoned() || released
         } finally {
             if (!started) stopRequested = false
         }
