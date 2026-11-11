@@ -4,6 +4,7 @@ import io.horizontalsystems.hdwalletkit.HDWallet
 import io.horizontalsystems.hdwalletkit.Mnemonic
 import java.math.BigInteger
 import java.nio.charset.StandardCharsets
+import java.text.Normalizer
 import java.util.zip.CRC32
 
 /**
@@ -235,7 +236,9 @@ object CakeWalletStyleConverter {
      * Main conversion function following Cake Wallet's approach
      * @param bip39Mnemonic 12, 18, or 24 word BIP39 mnemonic
      * @param accountIndex Account index for derivation (default: 0)
-     * @param passphrase Optional BIP39 passphrase (default: empty)
+     * @param passphrase Optional BIP39 passphrase (default: empty). It goes into the
+     *   PBKDF2 salt in its NFKD form, as BIP39 says (hd-wallet-kit does not normalize it):
+     *   an NFC and an NFD passphrase open the same wallet. An empty one is unchanged.
      * @return 25-word Monero legacy mnemonic or null if conversion fails
      */
     fun getLegacySeedFromBip39(
@@ -247,7 +250,7 @@ object CakeWalletStyleConverter {
             if (bip39Mnemonic.size !in listOf(12, 18, 24)) return null
 
             // Step 1: Generate BIP39 seed
-            val seed = Mnemonic().toSeed(bip39Mnemonic, passphrase)
+            val seed = Mnemonic().toSeed(bip39Mnemonic, Normalizer.normalize(passphrase, Normalizer.Form.NFKD))
 
             // Step 2: Derive BIP32 key at m/44'/128'/accountIndex'/0/0
             val hdWallet = HDWallet(seed, 128, HDWallet.Purpose.BIP44)
@@ -314,7 +317,7 @@ object CakeWalletStyleConverter {
     /**
      * Encode Monero mnemonic from spend key (following Monero's algorithm)
      */
-    private fun encodeMoneroMnemonic(spendKey: ByteArray): List<String> {
+    internal fun encodeMoneroMnemonic(spendKey: ByteArray): List<String> {
         if (spendKey.size != 32) {
             throw IllegalArgumentException("Spend key must be 32 bytes")
         }
