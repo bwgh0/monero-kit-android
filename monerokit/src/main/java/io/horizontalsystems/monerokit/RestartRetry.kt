@@ -1,5 +1,6 @@
 package io.horizontalsystems.monerokit
 
+import io.horizontalsystems.monerokit.model.Wallet
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -8,10 +9,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Tries again a session restart whose start failed (a node that answered after the 15 s connection check, a
- * network that was down). Before session restarts, a recycle kept the wallet open and wallet2's refresh loop
- * retried by itself; a failed restart left the wallet closed until the app came back from the background or
- * the network changed. [attempt] runs after each wait of [stepsMs] (the last one repeats) until it returns
+ * Tries again a start or a session restart that failed at its node check (a node that answered after the
+ * connection check, a slow first onion circuit, a network that was down): [retriesFailedStart]. Before
+ * session restarts, a recycle kept the wallet open and wallet2's refresh loop retried by itself; a failed
+ * start or restart left the wallet closed until the app came back from the background or the network
+ * changed, and for a node the user picked (no failover) nothing else tried again. [attempt] runs after each wait of [stepsMs] (the last one repeats) until it returns
  * true: the wallet started, or the try found that nothing is to be retried. [nudge] (the network changed)
  * tries at once and starts the waits over. [cancel] (stop, release) ends it. One runner at a time.
  */
@@ -90,3 +92,12 @@ internal class RestartRetry(
         val STEPS_MS = listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L)
     }
 }
+
+/**
+ * True when a start that ended with [status] is tried again: the wallet opened and is fine, and the node did
+ * not answer the connection check (wallet2: no connection). A node of another version, a wallet error, or no
+ * status (an abandoned start, no wallet) is not tried again.
+ */
+internal fun retriesFailedStart(status: Wallet.Status?): Boolean =
+    status != null && status.status == Wallet.StatusEnum.Status_Ok &&
+        status.connectionStatus == Wallet.ConnectionStatus.ConnectionStatus_Disconnected
