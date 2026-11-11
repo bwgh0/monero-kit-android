@@ -420,7 +420,7 @@ class WalletService(
                 } else {
                     // An RPC in flight holds wallet2's daemon mutex, so quiesceRefresh() waits for the node
                     // to answer: on a dead connection that is wallet2's 3.5 min timeout.
-                    val cut = daemon?.let { NodeSockets.abort(it, connecting = true) } ?: 0
+                    val cut = daemon?.let { cutNodeConnections(it) } ?: 0
                     Timber.w("stop: %s busy after %d ms, cut %d node connection(s)", name, QUIESCE_GRACE_MS, cut)
                 }
                 if (!closed.await(CLOSE_GRACE_MS, TimeUnit.MILLISECONDS)) {
@@ -498,7 +498,7 @@ class WalletService(
             aborted.set(true)
             Timber.w("refresh busy after %d ms, node requests aborted: the session restarts", delayMs)
         } else {
-            val cut = daemonAddress?.let { NodeSockets.abort(it, connecting = true) } ?: 0
+            val cut = daemonAddress?.let { cutNodeConnections(it) } ?: 0
             Timber.w("refresh busy after %d ms, the abort failed, cut %d node connection(s)", delayMs, cut)
         }
     }
@@ -509,7 +509,7 @@ class WalletService(
         } catch (_: InterruptedException) {
             return@thread
         }
-        val cut = NodeSockets.abort(daemon, connecting = true)
+        val cut = cutNodeConnections(daemon)
         Timber.w("refresh busy after %d ms, cut %d node connection(s)", delayMs, cut)
     }
 
@@ -943,9 +943,30 @@ object BroadcastsInFlight {
     private val inFlight = MutableStateFlow(0)
     val count: StateFlow<Int> = inFlight.asStateFlow()
 
-    internal fun begin() = inFlight.update { it + 1 }
+    // A broadcast does not begin while [whenNoneInFlight] runs its block.
+    private val lock = Any()
+
+    internal fun begin() = synchronized(lock) { inFlight.update { it + 1 } }
     internal fun end() = inFlight.update { (it - 1).coerceAtLeast(0) }
+
+    /** Runs [block] only while no broadcast is in flight, and none begins until it returns. Null when skipped. */
+    internal fun <T> whenNoneInFlight(block: () -> T): T? = synchronized(lock) {
+        if (inFlight.value > 0) null else block()
+    }
 }
+
+/**
+ * The fallback cut of the node connections, for a close or a refresh that a dead connection holds
+ * (NodeSockets.abort). The cut is process-wide by host and port, so it would also hit a broadcast of
+ * another wallet: its commit could then fail after the node took it (the send shows as unknown), and a
+ * split send could go out in part. While any broadcast is in flight nothing is cut, as the app's connection
+ * recovery does (ConnectStall); the stuck request ends at wallet2's RPC timeout. Returns the number of cuts.
+ */
+internal fun cutNodeConnections(daemon: String, cut: (String) -> Int = { NodeSockets.abort(it, connecting = true) }): Int =
+    BroadcastsInFlight.whenNoneInFlight { cut(daemon) } ?: run {
+        Timber.w("node connections not cut: a broadcast is in flight")
+        0
+    }
 
 /**
  * Keeps a stop from aborting or cutting a broadcast in flight. An abort or a cut during wallet2's commit can
