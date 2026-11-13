@@ -50,12 +50,21 @@ internal object WalletFileRekey {
     fun checkPassword(manager: WalletManager, keysPath: String, password: String): Check {
         if (!canRead(keysPath)) return Check.UNREADABLE
         // watch_only: a view-only wallet stores no spend key, and the view key alone proves the password.
-        if (manager.verifyWalletPassword(keysPath, password, true)) return Check.OPENS
+        // wallet2 throws on a file that it cannot read or parse, such as a keys file that a power cut left
+        // with 0 bytes. The read below decides what that throw means.
+        val opens = try {
+            manager.verifyWalletPassword(keysPath, password, true)
+        } catch (e: RuntimeException) {
+            Timber.w("wallet2 could not read the keys file for the password check")
+            false
+        }
+        if (opens) return Check.OPENS
         // wallet2 also says no when the file went away meanwhile.
         return if (canRead(keysPath)) Check.DOES_NOT_OPEN else Check.UNREADABLE
     }
 
-    private fun canRead(path: String) = runCatching { File(path).readBytes() }.isSuccess
+    /** True when the whole file at [path] can be read. */
+    fun canRead(path: String) = runCatching { File(path).readBytes() }.isSuccess
 
     /** True when the wallet at [path] has the backup of a re-key that did not finish. */
     fun hasBackup(path: String): Boolean = Files(path).backup.exists()

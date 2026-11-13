@@ -976,10 +976,19 @@ class MoneroKit(
         /**
          * True when the `.keys` file of [walletId] opens with the password of older builds (the empty
          * password): a file that start() re-keys to the caller's password. Reads the file; call off Main.
+         * False for a file that can be read but does not parse (a keys file that a power cut left with 0
+         * bytes). Throws when the file cannot be read: that says nothing about its password.
          */
         fun opensWithLegacyPassword(context: Context, walletId: String): Boolean {
             val keys = keysFile(context, walletId)
-            return keys.isFile && WalletManager.getInstance().verifyWalletPassword(keys.absolutePath, WalletFilePassword.LEGACY, true)
+            if (!keys.isFile) return false
+            return try {
+                WalletManager.getInstance().verifyWalletPassword(keys.absolutePath, WalletFilePassword.LEGACY, true)
+            } catch (e: RuntimeException) {
+                // wallet2 throws on a file that it cannot read or parse.
+                if (!WalletFileRekey.canRead(keys.absolutePath)) throw e
+                false
+            }
         }
 
         /**

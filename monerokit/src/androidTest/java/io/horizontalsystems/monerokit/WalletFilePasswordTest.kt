@@ -406,6 +406,57 @@ class WalletFilePasswordTest {
         assertArrayEquals("a finished re-key ran again", steps.newKeys, keys(walletId).readBytes())
     }
 
+    /**
+     * A power cut after the re-key left the new keys file with 0 bytes. wallet2 throws on a keys file that it
+     * cannot parse, and that throw must not stop the backup from going back: the backup is the wallet.
+     */
+    @Test
+    fun anEmptyKeysFileAfterTheRekeyGoesBackToTheBackup() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val steps = rekeySteps(walletId)
+        leave(walletId, steps, ByteArray(0), steps.newCache, backup(walletId))
+
+        assertOpensRekeyed(walletId, address)
+    }
+
+    @Test
+    fun theRecoveryPutsTheBackupBackInPlaceOfAnEmptyKeysFile() {
+        val walletId = newWalletId()
+        makeLegacyWallet(newSeed(), walletId)
+        val legacyKeys = keys(walletId).readBytes()
+        assertTrue(WalletFileRekey.makeBackup(path(walletId)))
+        keys(walletId).writeBytes(ByteArray(0))
+
+        WalletFileRekey.recoverInterrupted(WalletManager.getInstance(), path(walletId), PASSWORD, LEGACY)
+
+        assertArrayEquals("the keys file is not the one of the backup", legacyKeys, keys(walletId).readBytes())
+        assertTrue("the restored file does not open with the empty password", opens(walletId, LEGACY))
+        assertNoBackup(walletId)
+    }
+
+    /** A keys file that wallet2 cannot parse does not open with the legacy password: no throw. */
+    @Test
+    fun anEmptyKeysFileDoesNotOpenWithTheLegacyPassword() {
+        val walletId = newWalletId()
+        keys(walletId).writeBytes(ByteArray(0))
+
+        assertFalse(MoneroKit.opensWithLegacyPassword(context, walletId))
+    }
+
+    /** A keys file that cannot be read says nothing about its password: the check throws as before. */
+    @Test
+    fun aKeysFileThatCannotBeReadGivesNoLegacyAnswer() {
+        val walletId = newWalletId()
+        keys(walletId).writeBytes(ByteArray(0))
+        assertTrue(keys(walletId).setReadable(false, false))
+        try {
+            MoneroKit.opensWithLegacyPassword(context, walletId)
+            fail("an unreadable keys file gave an answer")
+        } catch (expected: RuntimeException) {
+        }
+    }
+
     // wallet2 writes the new files with no fsync. A power cut soon after the re-key can leave them with
     // missing data, so the backup goes only after the disk holds both.
 
