@@ -30,8 +30,10 @@ class PreparedTransactionLostException : IllegalStateException("Create Transacti
 open class BroadcastOutcomeUnknownException(message: String) : IllegalStateException(message)
 
 /**
- * A split transfer failed after the node took a part of it: that part is on the network for sure, the
- * rest is not sent or its outcome is unknown. A caller that treats it as its parent stays right.
+ * A split transfer failed after the node took a part of it, and the node refused the rest ([isRefusal]):
+ * that part is on the network for sure, and the rest is not. When the rest failed any other way (no answer,
+ * a lost reply, a double spend), the rest may be out too, and the commit throws a plain
+ * [BroadcastOutcomeUnknownException]. A caller that treats it as its parent stays right.
  */
 class PartialBroadcastException(message: String) : BroadcastOutcomeUnknownException(message)
 
@@ -49,8 +51,10 @@ class TransactionNotSentException : IllegalStateException("Wallet is not connect
 internal fun commitFailure(error: String, txCount: Long, left: Long): IllegalStateException {
     val message = "Send Transaction failed: $error"
     return when {
-        // A part of a split transfer went out before the failure.
-        left < txCount -> PartialBroadcastException(message)
+        // A part of a split transfer went out before the failure. Only a refusal of the next transaction
+        // proves that the rest stayed out; after a lost reply the rest may be out too (iOS R-IE8).
+        left < txCount && isRefusal(error) -> PartialBroadcastException(message)
+        left < txCount -> BroadcastOutcomeUnknownException(message)
         // wallet2 (PendingTransactionImpl::commit): "transaction <id> was rejected by daemon with status: ...".
         "was rejected by daemon" in error -> TransactionRejectedException(message)
         // The node answered BUSY (it is not synced) and did not take the transaction.
@@ -60,6 +64,14 @@ internal fun commitFailure(error: String, txCount: Long, left: Long): IllegalSta
         else -> BroadcastOutcomeUnknownException(message)
     }
 }
+
+/**
+ * True when wallet2's commit [error] is the node's refusal of the transaction: "was rejected by daemon"
+ * (except a double spend, which an earlier try whose reply was lost can cause) or "daemon is busy".
+ * The same rule as iOS.
+ */
+internal fun isRefusal(error: String): Boolean =
+    ("was rejected by daemon" in error && "double spend" !in error) || error.startsWith("daemon is busy")
 
 /**
  * The error of a failed commit ([commitFailure]). When a part of a split transfer went out ([left] is below

@@ -111,11 +111,65 @@ class CommitGateTest {
     fun aSplitTransferThatSentAPartSaysSo() {
         assertTrue(commitFailure("transaction <cd> was rejected by daemon with status: Failed", 3, 2) is PartialBroadcastException)
         assertTrue(commitFailure("daemon is busy. Please try again later.", 2, 1) is PartialBroadcastException)
-        assertTrue(failedCommit("no connection to daemon.", 2, 1) {} is PartialBroadcastException)
+        assertTrue(failedCommit("daemon is busy. Please try again later.", 2, 1) {} is PartialBroadcastException)
         // No part is known to be out: one transaction, or a split transfer that failed at its first one.
         assertFalse(commitFailure("no connection to daemon.", 1, 1) is PartialBroadcastException)
         assertFalse(commitFailure("no connection to daemon.", 3, 3) is PartialBroadcastException)
         assertFalse(commitFailure("transaction <ab> was rejected by daemon with status: Failed", 3, 3) is PartialBroadcastException)
+    }
+
+    // iOS R-IE8: after a part went out, only a refusal of the next transaction proves that the rest stayed
+    // out. A lost reply, no connection, a double spend or any other error leaves the rest unknown.
+    @Test
+    fun aSplitTransferWhoseRestWasNotRefusedIsUnknown() {
+        for (error in listOf(
+            "no connection to daemon. Please make sure daemon is running.",
+            "transaction <cd> was rejected by daemon with status: Failed. Reason: double spend",
+            "Unknown exception: Bad output index in selected transfers: 9",
+            "Unhandled exception",
+            ""
+        )) {
+            val e = commitFailure(error, 3, 1)
+            assertTrue(error, e is BroadcastOutcomeUnknownException)
+            assertFalse(error, e is PartialBroadcastException)
+            assertTrue(error, e.message!!.startsWith("Send Transaction failed: "))
+        }
+    }
+
+    @Test
+    fun aRefusalOfTheRestIsPartial() {
+        for (error in listOf(
+            "transaction <cd> was rejected by daemon with status: Failed. Reason: fee too low",
+            "transaction <cd> was rejected by daemon with status: Failed",
+            "daemon is busy. Please try again later."
+        )) {
+            assertTrue(error, commitFailure(error, 2, 1) is PartialBroadcastException)
+            assertTrue(error, commitFailure(error, 5, 4) is PartialBroadcastException)
+        }
+    }
+
+    @Test
+    fun aCommitThatSentNoPartKeepsItsKinds() {
+        // left == txCount: nothing went out before the failure, so no error is partial.
+        for (count in listOf(1L, 3L)) {
+            assertTrue(commitFailure("transaction <ab> was rejected by daemon with status: Failed. Reason: fee too low", count, count) is TransactionRejectedException)
+            assertTrue(commitFailure("transaction <ab> was rejected by daemon with status: Failed. Reason: double spend", count, count) is TransactionRejectedException)
+            val busy = commitFailure("daemon is busy. Please try again later.", count, count)
+            assertFalse(busy is BroadcastOutcomeUnknownException || busy is TransactionRejectedException)
+            val lost = commitFailure("no connection to daemon. Please make sure daemon is running.", count, count)
+            assertTrue(lost is BroadcastOutcomeUnknownException)
+            assertFalse(lost is PartialBroadcastException)
+        }
+    }
+
+    @Test
+    fun theRefusalRuleMatchesIos() {
+        assertTrue(isRefusal("transaction <ab> was rejected by daemon with status: Failed. Reason: fee too low"))
+        assertTrue(isRefusal("daemon is busy. Please try again later."))
+        assertFalse(isRefusal("transaction <ab> was rejected by daemon with status: Failed. Reason: double spend"))
+        assertFalse(isRefusal("no connection to daemon. Please make sure daemon is running."))
+        assertFalse(isRefusal("the daemon is busy"))
+        assertFalse(isRefusal(""))
     }
 
     @Test
