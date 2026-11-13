@@ -24,10 +24,16 @@ class PreparedTransactionLostException : IllegalStateException("Create Transacti
 
 /**
  * The broadcast failed, and the transaction may still be on the network: the node took it and its answer
- * was lost (a timeout, a lost connection), or wallet2 sent part of a split transfer. Do not offer the same
+ * was lost (a timeout, a lost connection), or wallet2 sent part of a split transfer ([PartialBroadcastException]). Do not offer the same
  * send again until the wallet shows whether it went out. The message starts with "Send Transaction failed".
  */
-class BroadcastOutcomeUnknownException(message: String) : IllegalStateException(message)
+open class BroadcastOutcomeUnknownException(message: String) : IllegalStateException(message)
+
+/**
+ * A split transfer failed after the node took a part of it: that part is on the network for sure, the
+ * rest is not sent or its outcome is unknown. A caller that treats it as its parent stays right.
+ */
+class PartialBroadcastException(message: String) : BroadcastOutcomeUnknownException(message)
 
 /**
  * The wallet was closing (a stop, a node or route change) before the broadcast began: the signed transaction
@@ -44,7 +50,7 @@ internal fun commitFailure(error: String, txCount: Long, left: Long): IllegalSta
     val message = "Send Transaction failed: $error"
     return when {
         // A part of a split transfer went out before the failure.
-        left < txCount -> BroadcastOutcomeUnknownException(message)
+        left < txCount -> PartialBroadcastException(message)
         // wallet2 (PendingTransactionImpl::commit): "transaction <id> was rejected by daemon with status: ...".
         "was rejected by daemon" in error -> TransactionRejectedException(message)
         // The node answered BUSY (it is not synced) and did not take the transaction.

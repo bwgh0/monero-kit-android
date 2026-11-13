@@ -108,6 +108,17 @@ class CommitGateTest {
     }
 
     @Test
+    fun aSplitTransferThatSentAPartSaysSo() {
+        assertTrue(commitFailure("transaction <cd> was rejected by daemon with status: Failed", 3, 2) is PartialBroadcastException)
+        assertTrue(commitFailure("daemon is busy. Please try again later.", 2, 1) is PartialBroadcastException)
+        assertTrue(failedCommit("no connection to daemon.", 2, 1) {} is PartialBroadcastException)
+        // No part is known to be out: one transaction, or a split transfer that failed at its first one.
+        assertFalse(commitFailure("no connection to daemon.", 1, 1) is PartialBroadcastException)
+        assertFalse(commitFailure("no connection to daemon.", 3, 3) is PartialBroadcastException)
+        assertFalse(commitFailure("transaction <ab> was rejected by daemon with status: Failed", 3, 3) is PartialBroadcastException)
+    }
+
+    @Test
     fun aPartialCommitStoresTheWalletBeforeItReports() {
         val events = mutableListOf<String>()
         val e = failedCommit("no connection to daemon. Please make sure daemon is running.", 3, 1) { events += "store" }
