@@ -709,7 +709,8 @@ class MoneroKit(
         val keysFile = File(walletFolder, "$walletId.keys")
         val addressFile = File(walletFolder, "$walletId.address.txt")
 
-        if (cacheFile.exists() || keysFile.exists() || addressFile.exists()) {
+        // The backup of a re-key that did not finish is the wallet: openWallet puts it back.
+        if (cacheFile.exists() || keysFile.exists() || addressFile.exists() || WalletFileRekey.hasBackup(cacheFile.absolutePath)) {
             Timber.e("Some wallet files already exist for %s", cacheFile.absolutePath)
             return@withContext
         }
@@ -1050,6 +1051,8 @@ class MoneroKit(
             if (addressFile.exists()) {
                 success = addressFile.delete() && success
             }
+            // The copies of a re-key that did not finish hold the keys under the legacy password.
+            success = WalletFileRekey.removeBackup(walletFile.absolutePath) && success
             Timber.d("deleteWallet is %s", success)
             return success
         }

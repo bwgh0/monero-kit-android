@@ -42,6 +42,8 @@ class WalletFilePasswordTest {
         private const val LEGACY = ""
         private const val DEAD_NODE = "localhost:18081"
         private const val CLOSE_WAIT_MS = 30_000L
+        // Only the cache holds a subaddress label: a cache that wallet2 makes again from the keys has none.
+        private const val LABEL = "kept in the cache"
 
         @BeforeClass
         @JvmStatic
@@ -84,11 +86,12 @@ class WalletFilePasswordTest {
         Seed.Bip39(Mnemonic().generate(Mnemonic.EntropyStrength.VeryHigh), "").toElectrum()
 
     /** What an older build left on disk: keys and cache, both written with the empty password. */
-    private fun makeLegacyWallet(seed: Seed.Electrum, walletId: String, height: Long = restoreHeight): String {
+    private fun makeLegacyWallet(seed: Seed.Electrum, walletId: String, height: Long = restoreHeight, label: String? = null): String {
         val wallet = WalletManager.getInstance()
             .recoveryWallet(File(path(walletId)), LEGACY, seed.mnemonic.joinToString(" "), seed.passphrase, height)
         assertTrue(wallet.status.errorString, wallet.status.isOk)
         val address = wallet.address
+        label?.let { wallet.addSubaddress(0, it) }
         assertTrue(wallet.store())
         wallet.close()
         assertTrue("the legacy file does not open with the empty password", opens(walletId, LEGACY))
@@ -247,6 +250,287 @@ class WalletFilePasswordTest {
         assertArrayEquals(before, keys(walletId).readBytes())
         assertTrue("the cache was deleted", File(path(walletId)).exists())
         assertTrue(opens(walletId, PASSWORD))
+    }
+
+    // --- Re-key backup ----------------------------------------------------------------------------------
+    //
+    // wallet2 writes the keys file and then the cache, and the cache key comes from the password. A re-key
+    // that stops between the two writes leaves a pair that no password opens. The kit copies both files
+    // to `<wallet>.rekey-backup` first, and puts them back when the pair does not open.
+
+    private fun cache(walletId: String) = File(path(walletId))
+
+    private fun backup(walletId: String) = File("${path(walletId)}.rekey-backup")
+
+    private fun stagedBackup(walletId: String) = File("${path(walletId)}.rekey-backup.partial")
+
+    private fun assertNoBackup(walletId: String) {
+        val left = keys(walletId).parentFile!!.list().orEmpty().filter { it.contains("rekey") }
+        assertTrue("the re-key left $left", left.isEmpty())
+    }
+
+    /** Opens the file the way MoneroKit.start() does, reads the primary address and the [LABEL], closes it. */
+    private fun openAndRead(walletId: String): Pair<String, String>? {
+        val service = WalletService(context).also { services += it }
+        val wallet = service.openWallet(walletId, PASSWORD, LEGACY) ?: return null
+        val read = wallet.getSubaddress(0, 0) to wallet.getSubaddressLabel(0, 1)
+        service.stop()
+        assertTrue("the wallet did not close", WalletClosings.await(closeName(walletId), CLOSE_WAIT_MS))
+        return read
+    }
+
+    /** The files of one wallet before a re-key and after it: the parts of what a kill leaves on disk. */
+    private class RekeySteps(val legacyKeys: ByteArray, val legacyCache: ByteArray, val newKeys: ByteArray, val newCache: ByteArray)
+
+    /** Re-keys the legacy wallet [walletId] with wallet2 alone and returns its files of both sides. */
+    private fun rekeySteps(walletId: String): RekeySteps {
+        val legacyKeys = keys(walletId).readBytes()
+        val legacyCache = cache(walletId).readBytes()
+        val wallet = WalletManager.getInstance().openWallet(path(walletId), LEGACY)
+        assertTrue(wallet.status.errorString, wallet.status.isOk)
+        assertTrue(wallet.status.errorString, wallet.setPassword(PASSWORD))
+        wallet.close()
+        return RekeySteps(legacyKeys, legacyCache, keys(walletId).readBytes(), cache(walletId).readBytes())
+    }
+
+    /** What a kill leaves: [liveKeys] and [liveCache] in place, and the legacy pair in [backupFolder]. */
+    private fun leave(walletId: String, steps: RekeySteps, liveKeys: ByteArray, liveCache: ByteArray, backupFolder: File?) {
+        keys(walletId).writeBytes(liveKeys)
+        cache(walletId).writeBytes(liveCache)
+        backupFolder?.let {
+            assertTrue(it.mkdir())
+            File(it, keys(walletId).name).writeBytes(steps.legacyKeys)
+            File(it, cache(walletId).name).writeBytes(steps.legacyCache)
+        }
+    }
+
+    /** The next launch opens the wallet with its old cache, re-keyed, and nothing of the re-key is left. */
+    private fun assertOpensRekeyed(walletId: String, address: String) {
+        assertEquals("the wallet did not open with its old cache", address to LABEL, openAndRead(walletId))
+        assertTrue("the file was not re-keyed", opens(walletId, PASSWORD))
+        assertFalse("the empty password still opens the file", opens(walletId, LEGACY))
+        assertNoBackup(walletId)
+        assertEquals("the wallet did not open at the launch after", address to LABEL, openAndRead(walletId))
+    }
+
+    @Test
+    fun aRekeyThatFailsAfterTheKeysWriteGoesBackToTheOldFiles() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val keysBefore = keys(walletId).readBytes()
+
+        // wallet2 writes the cache through `<wallet>.new`. A folder of that name stops the cache write after
+        // the keys write, as a full disk would.
+        val obstacle = File("${path(walletId)}.new")
+        assertTrue(obstacle.mkdir())
+        try {
+            assertEquals("the wallet did not open after a re-key that stopped half way", address to LABEL, openAndRead(walletId))
+        } finally {
+            obstacle.delete()
+        }
+        assertArrayEquals("the keys file is not the one from before the re-key", keysBefore, keys(walletId).readBytes())
+        assertTrue("the empty password no longer opens the file", opens(walletId, LEGACY))
+        assertFalse(opens(walletId, PASSWORD))
+        assertNoBackup(walletId)
+
+        // The next open tries again and succeeds.
+        assertOpensRekeyed(walletId, address)
+    }
+
+    @Test
+    fun aKillDuringTheBackupCopyLeavesAWalletThatOpens() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val steps = rekeySteps(walletId)
+        leave(walletId, steps, steps.legacyKeys, steps.legacyCache, backupFolder = null)
+        // Half a copy: the keys file is cut and the cache is not there yet.
+        assertTrue(stagedBackup(walletId).mkdir())
+        File(stagedBackup(walletId), keys(walletId).name).writeBytes(steps.legacyKeys.copyOf(64))
+
+        assertOpensRekeyed(walletId, address)
+    }
+
+    @Test
+    fun aKillAfterTheBackupCopyLeavesAWalletThatOpens() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val steps = rekeySteps(walletId)
+        leave(walletId, steps, steps.legacyKeys, steps.legacyCache, backup(walletId))
+
+        assertOpensRekeyed(walletId, address)
+    }
+
+    @Test
+    fun aKillAfterTheKeysWriteOpensWithTheOldCache() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val steps = rekeySteps(walletId)
+        // New keys and the old cache: neither password opens this pair. wallet2 was writing the new cache.
+        leave(walletId, steps, steps.newKeys, steps.legacyCache, backup(walletId))
+        val halfWritten = File("${path(walletId)}.new").apply { writeBytes(steps.newCache.copyOf(64)) }
+
+        assertOpensRekeyed(walletId, address)
+        assertFalse("wallet2 left its temp cache file", halfWritten.exists())
+    }
+
+    /**
+     * A backup that outlived its re-key (the delete failed) must never replace a wallet that opens: the
+     * wallet's cache is newer than the copy.
+     */
+    @Test
+    fun anOldBackupNeverReplacesAWalletThatOpens() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId)
+        val steps = rekeySteps(walletId)
+        leave(walletId, steps, steps.legacyKeys, steps.legacyCache, backup(walletId))
+        // The wallet goes on after the copy was made: only the live cache has the label.
+        val wallet = WalletManager.getInstance().openWallet(path(walletId), LEGACY)
+        assertTrue(wallet.status.errorString, wallet.status.isOk)
+        wallet.addSubaddress(0, LABEL)
+        assertTrue(wallet.store())
+        wallet.close()
+
+        assertOpensRekeyed(walletId, address)
+    }
+
+    @Test
+    fun aKillBeforeTheCleanupKeepsTheRekeyedFiles() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val steps = rekeySteps(walletId)
+        leave(walletId, steps, steps.newKeys, steps.newCache, backup(walletId))
+
+        assertOpensRekeyed(walletId, address)
+        assertArrayEquals("a finished re-key ran again", steps.newKeys, keys(walletId).readBytes())
+    }
+
+    @Test
+    fun aKillDuringTheRestoreLeavesAWalletThatOpens() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val steps = rekeySteps(walletId)
+        // The keys file is back, the cache is not: half a copy of it lies in the backup folder.
+        leave(walletId, steps, steps.legacyKeys, steps.newCache, backup(walletId))
+        File(backup(walletId), "${cache(walletId).name}.restore").writeBytes(steps.legacyCache.copyOf(64))
+
+        assertOpensRekeyed(walletId, address)
+    }
+
+    @Test
+    fun aLegacyWalletWithNoCacheFileWaitsForItsFirstStore() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId)
+        assertTrue(cache(walletId).delete())
+        val keysBefore = keys(walletId).readBytes()
+
+        // wallet2 re-keys only a wallet that has its cache file, so the re-key does not start.
+        assertEquals(address, openAndClose(walletId, PASSWORD))
+        assertArrayEquals("the keys file changed", keysBefore, keys(walletId).readBytes())
+        assertTrue("the empty password no longer opens the file", opens(walletId, LEGACY))
+        assertNoBackup(walletId)
+
+        // A store writes the cache, and the next open re-keys.
+        val wallet = WalletManager.getInstance().openWallet(path(walletId), LEGACY)
+        assertTrue(wallet.status.errorString, wallet.status.isOk)
+        assertTrue(wallet.store())
+        wallet.close()
+        assertEquals(address, openAndClose(walletId, PASSWORD))
+        assertTrue(opens(walletId, PASSWORD))
+        assertFalse(opens(walletId, LEGACY))
+        assertNoBackup(walletId)
+    }
+
+    @Test
+    fun aBackupWithNoLiveFilesIsTheWallet() {
+        val walletId = newWalletId()
+        val seed = newSeed()
+        val address = makeLegacyWallet(seed, walletId, label = LABEL)
+        val steps = rekeySteps(walletId)
+        leave(walletId, steps, steps.legacyKeys, steps.legacyCache, backup(walletId))
+        assertTrue(keys(walletId).delete())
+        assertTrue(cache(walletId).delete())
+
+        // start() must not make a new wallet over the backup: the backup holds the cache.
+        val kit = MoneroKit(context, seed, restoreHeight, walletId, PASSWORD, WalletService(context), DEAD_NODE, false)
+        runBlocking { kit.start(); kit.stop() }
+        assertTrue(WalletClosings.await(closeName(walletId), CLOSE_WAIT_MS))
+        assertOpensRekeyed(walletId, address)
+    }
+
+    @Test
+    fun aMigratedWalletIsUntouched() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        assertOpensRekeyed(walletId, address)
+        val keysBefore = keys(walletId).readBytes()
+        val modified = keys(walletId).lastModified()
+
+        assertEquals(address to LABEL, openAndRead(walletId))
+        assertArrayEquals("an open changed the keys file of a migrated wallet", keysBefore, keys(walletId).readBytes())
+        assertEquals("an open wrote the keys file of a migrated wallet again", modified, keys(walletId).lastModified())
+        assertNoBackup(walletId)
+    }
+
+    @Test
+    fun deleteWalletRemovesTheBackup() {
+        val walletId = newWalletId()
+        makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val steps = rekeySteps(walletId)
+        // The copies hold the spend key under the empty password.
+        leave(walletId, steps, steps.newKeys, steps.legacyCache, backup(walletId))
+        assertTrue(stagedBackup(walletId).mkdir())
+        File(stagedBackup(walletId), keys(walletId).name).writeBytes(steps.legacyKeys)
+
+        assertTrue(MoneroKit.deleteWallet(context, walletId))
+        assertFalse(keys(walletId).exists())
+        assertFalse(cache(walletId).exists())
+        assertNoBackup(walletId)
+    }
+
+    /**
+     * The old cache holds the balance: after a kill between the keys write and the cache write, the
+     * wallet shows it at once, with no node and no rescan. Needs the local regtest chain.
+     */
+    @Test
+    fun aKillAfterTheKeysWriteKeepsTheBalanceWithNoRescan() {
+        val regtest = Regtest.require()
+        val walletId = newWalletId()
+        makeLegacyWallet(newSeed(), walletId, height = regtest.height())
+        val amount = 700_000_000_000L
+
+        WalletManager.getInstance().setDaemon(NodeInfo.fromString(Regtest.WALLET_NODE))
+        val wallet = WalletManager.getInstance().openWallet(path(walletId), LEGACY)
+        val height: Long
+        try {
+            assertTrue(wallet.status.errorString, wallet.status.isOk)
+            assertTrue(wallet.init(0, ""))
+            wallet.setTrustedDaemon(true)
+            regtest.fund(wallet.address, amount)
+            regtest.mine(1)
+            val deadline = System.currentTimeMillis() + 120_000
+            while (wallet.balance < amount && System.currentTimeMillis() < deadline) {
+                wallet.refresh()
+                Thread.sleep(500)
+            }
+            assertEquals("the funding never arrived", amount, wallet.balance)
+            height = wallet.blockChainHeight
+            assertTrue(wallet.store())
+        } finally {
+            wallet.close()
+        }
+        val steps = rekeySteps(walletId)
+        leave(walletId, steps, steps.newKeys, steps.legacyCache, backup(walletId))
+
+        // openWallet reads the files only: the balance and the height come from the cache.
+        val service = WalletService(context).also { services += it }
+        val recovered = opened(service.openWallet(walletId, PASSWORD, LEGACY))
+        assertEquals("the balance of the old cache is gone", amount, recovered.balance)
+        assertEquals("the wallet scans again", height, recovered.blockChainHeight)
+        service.stop()
+        assertTrue(WalletClosings.await(closeName(walletId), CLOSE_WAIT_MS))
+        assertTrue(opens(walletId, PASSWORD))
+        assertFalse(opens(walletId, LEGACY))
+        assertNoBackup(walletId)
     }
 
     // --- Tx keys (regtest) ------------------------------------------------------------------------------

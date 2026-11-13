@@ -50,27 +50,42 @@ internal object WalletFilePassword {
     }
 
     /**
-     * Re-encrypts the `.keys` file of [wallet], which opened with [legacy], under [password]. wallet2's
-     * change_password writes the new file to `<keys>.new` and renames it over the old one, so the file on
-     * disk is always the old one or the new one. The cache file has its own key (from the view key), so
-     * the per-transaction keys in it stay readable. The caller must hold [password] somewhere safe before
-     * this runs.
+     * Re-encrypts the files of [wallet], which opened with [legacy], under [password]. wallet2's
+     * change_password writes the keys file and then the cache, each through a `.new` file and a rename.
+     * The cache key comes from the password, so the two files open only as a pair: both old or both new.
+     * A stop between the two writes leaves a pair that no password opens. So both files are copied first
+     * ([WalletFileRekey]), and the copy goes back when the change did not finish. The cache keeps its
+     * content, so the per-transaction keys in it stay readable. The caller must hold [password] somewhere
+     * safe before this runs.
      *
-     * Returns true when only [password] opens the file now. On false the wallet object may hold an error
-     * status: close it (without a store) and open the file again. The legacy password still opens a file
+     * Returns true when only [password] opens the file now. On false the files are as they were, or the
+     * files and the copy stay for the next open, and the wallet object can hold the new password in
+     * memory: close it (without a store) and open the file again. The legacy password still opens a file
      * whose re-key failed, and the next open tries again.
      */
     fun migrate(manager: WalletManager, wallet: Wallet, path: String, password: String, legacy: String): Boolean {
-        val changed = wallet.setPassword(password)
-        val status = wallet.status
-        if (!changed || !status.isOk) {
-            Timber.w("Wallet password migration failed (%s); the legacy password still opens it, the next open tries again", status.errorString)
+        if (!WalletFileRekey.makeBackup(path)) {
+            Timber.w("Wallet password migration not started: no backup copy; the legacy password still opens it, the next open tries again")
             return false
         }
+        val changed = wallet.setPassword(password)
+        val status = wallet.status
         val keysPath = "$path.keys"
-        val newOpens = manager.verifyWalletPassword(keysPath, password, true)
-        val legacyOpens = manager.verifyWalletPassword(keysPath, legacy, true)
-        Timber.i("Wallet password migration done (new password opens: %s, legacy opens: %s)", newOpens, legacyOpens)
-        return newOpens && !legacyOpens
+        val newCheck = WalletFileRekey.checkPassword(manager, keysPath, password)
+        val legacyCheck = WalletFileRekey.checkPassword(manager, keysPath, legacy)
+        if (changed && status.isOk && newCheck == WalletFileRekey.Check.OPENS && legacyCheck == WalletFileRekey.Check.DOES_NOT_OPEN) {
+            WalletFileRekey.removeBackup(path)
+            Timber.i("Wallet password migration done")
+            return true
+        }
+        if (newCheck == WalletFileRekey.Check.UNREADABLE || legacyCheck == WalletFileRekey.Check.UNREADABLE) {
+            // No answer from the files: write nothing more. The backup stays and the next open decides with it.
+            Timber.w("Wallet password migration not checked: the files could not be read back (%s); leaving the backup", status.errorString)
+            return false
+        }
+        val restored = WalletFileRekey.restoreBackup(path)
+        Timber.w("Wallet password migration failed (%s; new password opens: %s, legacy opens: %s); the backup is back in place: %s",
+            status.errorString, newCheck == WalletFileRekey.Check.OPENS, legacyCheck == WalletFileRekey.Check.OPENS, restored)
+        return false
     }
 }

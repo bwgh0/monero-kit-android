@@ -553,24 +553,29 @@ class WalletService(
     /**
      * Opens the wallet file [walletName] and publishes it. [walletPassword] is the `.keys` password. A
      * file that opens only with [legacyPassword] (older builds used the empty password) is re-keyed to
-     * [walletPassword] here, before anything else uses the wallet. A failed re-key writes nothing: the
-     * wallet opens with [legacyPassword] again, and the next open tries again. Returns null when the
-     * file is missing or opens with neither password; nothing is deleted then.
+     * [walletPassword] here, before anything else uses the wallet. A failed re-key puts the files back
+     * as they were: the wallet opens with [legacyPassword] again, and the next open tries again. Returns
+     * null when the file is missing or opens with neither password; nothing is deleted then.
      */
     fun openWallet(walletName: String, walletPassword: String, legacyPassword: String? = null): Wallet? {
         val path = Helper.getWalletFile(context, walletName).absolutePath
         val walletMgr = WalletManager.getInstance()
         Timber.d("WalletManager network=%s", walletMgr.networkType.name)
 
+        val legacy = legacyPassword?.takeIf { it != walletPassword }
+        // A re-key that a crash stopped left a copy of the files: settle it before wallet2 opens them.
+        WalletFileRekey.recoverInterrupted(walletMgr, path, walletPassword, legacy)
+
         return if (walletMgr.walletExists(path)) {
             Timber.d("open wallet %s", path)
-            val legacy = legacyPassword?.takeIf { it != walletPassword }
             var opened = WalletFilePassword.open(walletMgr, path, walletPassword, legacy)
             if (opened != null && opened.withLegacyPassword && legacy != null &&
                 !WalletFilePassword.migrate(walletMgr, opened.wallet, path, walletPassword, legacy)
             ) {
                 // The failed change may leave an error status on the wallet object: open the file again.
                 walletMgr.close(opened.wallet)
+                // A copy that the failed change could not put back: settle it before the wallet is in use.
+                WalletFileRekey.recoverInterrupted(walletMgr, path, walletPassword, legacy)
                 opened = WalletFilePassword.open(walletMgr, path, walletPassword, legacy)
             }
             val wallet = opened?.wallet
