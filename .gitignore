@@ -12,3 +12,7 @@ local.properties
 
 # native build trees (huge)
 native-build/
+
+# Build and debug logs are never committed.
+build_logs_*.txt
+*_logs.txt
