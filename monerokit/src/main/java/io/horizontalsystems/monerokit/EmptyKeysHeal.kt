@@ -40,6 +40,13 @@ internal object EmptyKeysHeal {
         return !derived.isNullOrBlank() && derived == knownPrimary
     }
 
+    /** The kit has the seed words (at least one, none blank), or for a watch-only wallet its address and view key. */
+    fun holdsSeed(seed: Seed): Boolean = when (seed) {
+        is Seed.WatchOnly -> seed.address.isNotBlank() && seed.viewPrivateKey.isNotBlank()
+        is Seed.Electrum -> seed.mnemonic.isNotEmpty() && seed.mnemonic.all { it.isNotBlank() }
+        is Seed.Bip39 -> seed.mnemonic.isNotEmpty() && seed.mnemonic.all { it.isNotBlank() }
+    }
+
     private fun isEmptyFile(file: File): Boolean = runCatching {
         val path = file.toPath()
         Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) == 0L

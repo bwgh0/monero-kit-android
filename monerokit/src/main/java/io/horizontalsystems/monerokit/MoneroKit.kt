@@ -779,20 +779,17 @@ class MoneroKit(
         val rebuild = EmptyKeysHeal.mayRebuild(
             keys = keysFile,
             hasRekeyBackup = WalletFileRekey.hasBackup(cacheFile.absolutePath),
-            holdsSeed = holdsSeed(),
+            holdsSeed = EmptyKeysHeal.holdsSeed(seed),
             knownPrimary = knownPrimaryAddress,
             seedPrimary = { seedPrimary }
         )
         if (!rebuild) return
-        val moved = EmptyKeysHeal.setAside(walletFolder, walletId)
-        Timber.w("Empty wallet file after a power cut: files set aside %s, the wallet is made again", moved)
-    }
-
-    /** The kit has the seed words, or for a watch-only wallet its address and view key. */
-    private fun holdsSeed(): Boolean = when (val held = seed) {
-        is Seed.WatchOnly -> held.address.isNotBlank() && held.viewPrivateKey.isNotBlank()
-        is Seed.Electrum -> held.mnemonic.all { it.isNotBlank() }
-        is Seed.Bip39 -> held.mnemonic.all { it.isNotBlank() }
+        if (EmptyKeysHeal.setAside(walletFolder, walletId)) {
+            Timber.w("Empty wallet file after a power cut: the files are set aside, the wallet is made again")
+        } else {
+            // The keys file moves last, so it is still in place: the create below sees it and makes nothing.
+            Timber.w("Empty wallet file after a power cut: the files could not be set aside; the keys file stays, nothing is made again")
+        }
     }
 
     // Observer ====================================

@@ -167,6 +167,29 @@ class EmptyKeysHealTest {
         assertEquals(setOf(first, second), EmptyKeysHeal.asideFolders(folder, id).toSet())
     }
 
+    // The seed in the kit
+
+    @Test
+    fun `the kit holds a seed only with every word and no blank one`() {
+        assertTrue(EmptyKeysHeal.holdsSeed(Seed.Electrum(List(25) { "word" }, "")))
+        assertFalse(EmptyKeysHeal.holdsSeed(Seed.Electrum(List(25) { if (it == 3) " " else "word" }, "")))
+        assertTrue(EmptyKeysHeal.holdsSeed(Seed.Bip39(List(12) { "word" }, "")))
+        assertFalse(EmptyKeysHeal.holdsSeed(Seed.Bip39(List(12) { "" }, "")))
+        assertTrue(EmptyKeysHeal.holdsSeed(Seed.WatchOnly("4AddressPlaceholder", "viewKeyPlaceholder")))
+        assertFalse(EmptyKeysHeal.holdsSeed(Seed.WatchOnly("", "viewKeyPlaceholder")))
+        assertFalse(EmptyKeysHeal.holdsSeed(Seed.WatchOnly("4AddressPlaceholder", " ")))
+    }
+
+    @Test
+    fun `an empty word list is no seed`() {
+        // Seed checks the word count when it is made. A list emptied after that has no words.
+        val words = MutableList(25) { "word" }
+        val seed = Seed.Electrum(words, "")
+        words.clear()
+
+        assertFalse(EmptyKeysHeal.holdsSeed(seed))
+    }
+
     @Test
     fun `the aside folders of one wallet are found for its delete only`() {
         emptyKeysWallet()
