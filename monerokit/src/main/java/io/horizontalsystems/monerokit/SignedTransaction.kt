@@ -1,5 +1,7 @@
 package io.horizontalsystems.monerokit
 
+import timber.log.Timber
+
 /**
  * A transfer wallet2 has signed and not broadcast yet. [txids] are final from here on: a broadcast
  * that times out (wallet2 throws before it lists the transaction) or a later seed restore (the
@@ -51,4 +53,20 @@ internal fun commitFailure(error: String, txCount: Long, left: Long): IllegalSta
         // error after the node took it.
         else -> BroadcastOutcomeUnknownException(message)
     }
+}
+
+/**
+ * The error of a failed commit ([commitFailure]). When a part of a split transfer went out ([left] is below
+ * [txCount]), [store] writes the wallet first: until a store, wallet2 holds the tx keys and the spent outputs
+ * of that part in memory only (iOS IG3). A store that throws never hides the failure of the commit.
+ */
+internal fun failedCommit(error: String, txCount: Long, left: Long, store: () -> Unit): IllegalStateException {
+    if (left < txCount) {
+        try {
+            store()
+        } catch (e: Exception) {
+            Timber.w(e, "send: the store after a partial commit failed")
+        }
+    }
+    return commitFailure(error, txCount, left)
 }

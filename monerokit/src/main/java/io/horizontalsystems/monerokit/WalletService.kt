@@ -885,7 +885,10 @@ class WalletService(
                 val error = pendingTransaction.getErrorString()
                 val left = pendingTransaction.txCount
                 wallet.disposePendingTransaction()
-                throw commitFailure(error, txCount, left)
+                throw failedCommit(error, txCount, left) {
+                    val rc = storeWalletSafely()
+                    Timber.d("wallet stored after a partial commit: %s with rc=%b", wallet.name, rc)
+                }
             }
         }
     }

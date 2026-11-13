@@ -108,6 +108,31 @@ class CommitGateTest {
     }
 
     @Test
+    fun aPartialCommitStoresTheWalletBeforeItReports() {
+        val events = mutableListOf<String>()
+        val e = failedCommit("no connection to daemon. Please make sure daemon is running.", 3, 1) { events += "store" }
+        events += "report"
+        assertEquals(listOf("store", "report"), events)
+        assertTrue(e is BroadcastOutcomeUnknownException)
+    }
+
+    @Test
+    fun aCommitThatSentNothingStoresNothing() {
+        var stores = 0
+        val refused = failedCommit("transaction <ab> was rejected by daemon with status: Failed", 2, 2) { stores++ }
+        assertTrue(refused is TransactionRejectedException)
+        assertTrue(failedCommit("no connection to daemon.", 1, 1) { stores++ } is BroadcastOutcomeUnknownException)
+        assertEquals(0, stores)
+    }
+
+    @Test
+    fun aStoreThatThrowsDoesNotHideThePartialFailure() {
+        val e = failedCommit("no connection to daemon.", 2, 1) { throw IllegalStateException("disk") }
+        assertTrue(e is BroadcastOutcomeUnknownException)
+        assertTrue(e.message!!.startsWith("Send Transaction failed: "))
+    }
+
+    @Test
     fun failuresKeepTheirPrefixes() {
         assertTrue(commitFailure("no connection to daemon.", 1, 1).message!!.startsWith("Send Transaction failed: "))
         assertTrue(TransactionNotSentException().message!!.startsWith("Wallet is not connected"))
