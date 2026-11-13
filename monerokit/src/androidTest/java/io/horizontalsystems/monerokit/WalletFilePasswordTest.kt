@@ -56,9 +56,11 @@ class WalletFilePasswordTest {
     private val restoreHeight = MoneroKit.restoreHeightForNewWallet()
     private val dirs = mutableListOf<File>()
     private val services = mutableListOf<WalletService>()
+    private val realSync = WalletFileRekey.syncToDisk
 
     @After
     fun tearDown() {
+        WalletFileRekey.syncToDisk = realSync
         services.forEach { it.stop() }
         dirs.forEach { it.setWritable(true); it.deleteRecursively() }
     }
@@ -402,6 +404,52 @@ class WalletFilePasswordTest {
 
         assertOpensRekeyed(walletId, address)
         assertArrayEquals("a finished re-key ran again", steps.newKeys, keys(walletId).readBytes())
+    }
+
+    // wallet2 writes the new files with no fsync. A power cut soon after the re-key can leave them with
+    // missing data, so the backup goes only after the disk holds both.
+
+    @Test
+    fun theDiskHoldsTheNewFilesBeforeTheBackupGoes() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val legacyKeys = keys(walletId).readBytes()
+
+        // Each wait for the disk: the file, if the backup was whole then, and if the file was the new one.
+        val waits = mutableListOf<Triple<File, Boolean, Boolean>>()
+        WalletFileRekey.syncToDisk = { file ->
+            val backupIsWhole = File(backup(walletId), keys(walletId).name).readBytes().contentEquals(legacyKeys) &&
+                File(backup(walletId), cache(walletId).name).isFile
+            waits += Triple(file, backupIsWhole, opens(walletId, PASSWORD) && !opens(walletId, LEGACY))
+            realSync(file)
+        }
+
+        assertEquals(address to LABEL, openAndRead(walletId))
+        assertEquals("the kit did not wait for the keys file and the cache", setOf(keys(walletId), cache(walletId)), waits.map { it.first }.toSet())
+        assertTrue("the backup went before the disk held the new files", waits.all { it.second })
+        assertTrue("the kit waited for the disk before the re-key", waits.all { it.third })
+        assertNoBackup(walletId)
+    }
+
+    @Test
+    fun aFailedWaitForTheDiskKeepsTheBackupAndTheWalletOpens() {
+        val walletId = newWalletId()
+        val address = makeLegacyWallet(newSeed(), walletId, label = LABEL)
+        val legacyKeys = keys(walletId).readBytes()
+        val legacyCache = cache(walletId).readBytes()
+
+        WalletFileRekey.syncToDisk = { throw java.io.SyncFailedException("no sync in this test") }
+        assertEquals("the wallet did not open after a failed wait for the disk", address to LABEL, openAndRead(walletId))
+        assertTrue("the file was not re-keyed", opens(walletId, PASSWORD))
+        assertFalse("the empty password still opens the file", opens(walletId, LEGACY))
+        assertArrayEquals("the backup does not hold the old keys file", legacyKeys, File(backup(walletId), keys(walletId).name).readBytes())
+        assertArrayEquals("the backup does not hold the old cache", legacyCache, File(backup(walletId), cache(walletId).name).readBytes())
+
+        // The next open finds files that open, removes the backup and keeps the re-keyed files.
+        WalletFileRekey.syncToDisk = realSync
+        val newKeys = keys(walletId).readBytes()
+        assertOpensRekeyed(walletId, address)
+        assertArrayEquals("a finished re-key ran again", newKeys, keys(walletId).readBytes())
     }
 
     @Test

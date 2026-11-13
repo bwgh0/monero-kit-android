@@ -3,6 +3,7 @@ package io.horizontalsystems.monerokit
 import io.horizontalsystems.monerokit.model.WalletManager
 import timber.log.Timber
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 
@@ -78,6 +79,27 @@ internal object WalletFileRekey {
         }
         if (!made) files.staged.deleteRecursively()
         return made
+    }
+
+    /** Waits until the disk holds one file. A test replaces it to see the order of the steps, or to make it fail. */
+    @Volatile
+    internal var syncToDisk: (File) -> Unit = { file -> FileInputStream(file).use { it.fd.sync() } }
+
+    /**
+     * Waits until the disk holds the live keys file and the live cache. wallet2 writes both with no fsync,
+     * and a password check reads the page cache, so a power cut soon after the re-key can leave a pair with
+     * missing data. False when the wait failed: then the backup must stay.
+     */
+    fun syncLiveFiles(path: String): Boolean {
+        val files = Files(path)
+        return try {
+            syncToDisk(files.keys)
+            syncToDisk(files.cache)
+            true
+        } catch (e: IOException) {
+            Timber.w("Could not wait for the disk after the password change: %s", e.message)
+            false
+        }
     }
 
     /** Removes the backup. True when nothing of it is left. */

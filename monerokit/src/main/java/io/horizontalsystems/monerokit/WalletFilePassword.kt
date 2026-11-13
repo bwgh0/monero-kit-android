@@ -58,7 +58,8 @@ internal object WalletFilePassword {
      * content, so the per-transaction keys in it stay readable. The caller must hold [password] somewhere
      * safe before this runs.
      *
-     * Returns true when only [password] opens the file now. On false the files are as they were, or the
+     * Returns true when only [password] opens the file now. The backup can stay after a true (the wait for
+     * the disk failed), and the next open removes it or puts it back. On false the files are as they were, or the
      * files and the copy stay for the next open, and the wallet object can hold the new password in
      * memory: close it (without a store) and open the file again. The legacy password still opens a file
      * whose re-key failed, and the next open tries again.
@@ -74,7 +75,12 @@ internal object WalletFilePassword {
         val newCheck = WalletFileRekey.checkPassword(manager, keysPath, password)
         val legacyCheck = WalletFileRekey.checkPassword(manager, keysPath, legacy)
         if (changed && status.isOk && newCheck == WalletFileRekey.Check.OPENS && legacyCheck == WalletFileRekey.Check.DOES_NOT_OPEN) {
-            WalletFileRekey.removeBackup(path)
+            // The checks above read the page cache. The backup goes only when the disk holds the new pair.
+            if (WalletFileRekey.syncLiveFiles(path)) {
+                WalletFileRekey.removeBackup(path)
+            } else {
+                Timber.w("Wallet password migration: the new files are not on the disk for sure; the backup stays for the next open")
+            }
             Timber.i("Wallet password migration done")
             return true
         }
