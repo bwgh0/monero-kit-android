@@ -59,16 +59,21 @@ internal object EmptyKeysHeal {
      * Moves every file of [walletId] in [folder] into a new folder `<walletId>.empty-keys[-N]`, the `.keys`
      * file last: a stop in the middle leaves the empty keys file in place, and the next start moves the rest.
      * Folders that an earlier heal set aside stay where they are. Deletes nothing. False when a move failed:
-     * then the keys file is still in place and the start goes on as before.
+     * then the keys file is still in place and the start goes on as before. [move] is the rename; a test
+     * replaces it to make a move fail.
      */
-    fun setAside(folder: File, walletId: String): Boolean {
+    fun setAside(
+        folder: File,
+        walletId: String,
+        move: (from: File, to: File) -> Boolean = { from, to -> from.renameTo(to) },
+    ): Boolean {
         val aside = newAsideFolder(folder, walletId) ?: return false
         val keysName = "$walletId.keys"
         val names = folder.list()?.filter { ownsName(it, walletId) && !isAsideName(it, walletId) } ?: return false
         // The keys file goes last: while it is there, a later start sees the same empty file.
         val ordered = names.filter { it != keysName } + names.filter { it == keysName }
         for (name in ordered) {
-            if (!File(folder, name).renameTo(File(aside, name))) return false
+            if (!move(File(folder, name), File(aside, name))) return false
         }
         return true
     }

@@ -167,6 +167,53 @@ class EmptyKeysHealTest {
         assertEquals(setOf(first, second), EmptyKeysHeal.asideFolders(folder, id).toSet())
     }
 
+    @Test
+    fun `a move that fails partway keeps the keys file in place and the next start moves the rest`() {
+        emptyKeysWallet()
+        File(folder, "$id.unportable").writeText("u")
+        val names = setOf(id, "$id.keys", "$id.address.txt", "$id.unportable")
+        var moves = 0
+
+        assertFalse(EmptyKeysHeal.setAside(folder, id) { from, to -> ++moves != 2 && from.renameTo(to) })
+
+        val first = File(folder, "$id${EmptyKeysHeal.ASIDE_SUFFIX}")
+        assertEquals("one file moved before the failed move", 1, first.list()!!.size)
+        assertTrue("the keys file moves last", keys.isFile)
+        assertEquals(0L, keys.length())
+        // Nothing is deleted: each file is in the folder or in the aside folder.
+        assertEquals(names, first.list()!!.toSet() + folder.list()!!.filter { it in names })
+
+        // A later start sees the same empty keys file and moves the rest to a new folder.
+        assertTrue(EmptyKeysHeal.setAside(folder, id))
+        val second = File(folder, "$id${EmptyKeysHeal.ASIDE_SUFFIX}-2")
+        assertEquals(names, first.list()!!.toSet() + second.list()!!.toSet())
+        assertTrue("$id.keys" in second.list()!!)
+        assertTrue(folder.list()!!.none { it in names })
+    }
+
+    @Test
+    fun `a failed move of the keys file leaves it in place`() {
+        emptyKeysWallet()
+
+        assertFalse(EmptyKeysHeal.setAside(folder, id) { from, to -> from.name != "$id.keys" && from.renameTo(to) })
+
+        assertTrue(keys.isFile)
+        assertEquals(setOf(id, "$id.address.txt"), File(folder, "$id${EmptyKeysHeal.ASIDE_SUFFIX}").list()!!.toSet())
+    }
+
+    @Test
+    fun `no move runs when every aside folder name is taken`() {
+        emptyKeysWallet()
+        File(folder, "$id${EmptyKeysHeal.ASIDE_SUFFIX}").mkdir()
+        for (n in 2..100) File(folder, "$id${EmptyKeysHeal.ASIDE_SUFFIX}-$n").mkdir()
+
+        assertFalse(EmptyKeysHeal.setAside(folder, id) { _, _ -> throw AssertionError("a file moved") })
+
+        assertTrue(keys.isFile)
+        assertTrue(File(folder, id).isFile)
+        assertFalse(File(folder, "$id${EmptyKeysHeal.ASIDE_SUFFIX}-101").exists())
+    }
+
     // The seed in the kit
 
     @Test
