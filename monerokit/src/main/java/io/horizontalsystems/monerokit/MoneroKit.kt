@@ -750,6 +750,8 @@ class MoneroKit(
         }
 
         if (success) {
+            // wallet2 writes the files with no fsync: a power cut soon after can leave an empty keys file.
+            WalletFileRekey.syncNewWallet(newWalletFile.absolutePath)
             Timber.i("Created wallet in %s", newWalletFile.absolutePath)
             return@withContext
         } else {

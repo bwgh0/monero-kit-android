@@ -425,7 +425,11 @@ class WalletFilePasswordTest {
         }
 
         assertEquals(address to LABEL, openAndRead(walletId))
-        assertEquals("the kit did not wait for the keys file and the cache", setOf(keys(walletId), cache(walletId)), waits.map { it.first }.toSet())
+        assertEquals(
+            "the kit did not wait for the keys file, the cache and the folder",
+            setOf(keys(walletId), cache(walletId), cache(walletId).absoluteFile.parentFile),
+            waits.map { it.first }.toSet()
+        )
         assertTrue("the backup went before the disk held the new files", waits.all { it.second })
         assertTrue("the kit waited for the disk before the re-key", waits.all { it.third })
         assertNoBackup(walletId)

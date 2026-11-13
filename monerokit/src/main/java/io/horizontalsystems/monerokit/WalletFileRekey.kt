@@ -1,5 +1,8 @@
 package io.horizontalsystems.monerokit
 
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import io.horizontalsystems.monerokit.model.WalletManager
 import timber.log.Timber
 import java.io.File
@@ -81,26 +84,70 @@ internal object WalletFileRekey {
         return made
     }
 
-    /** Waits until the disk holds one file. A test replaces it to see the order of the steps, or to make it fail. */
+    /**
+     * Waits until the disk holds one file, or for a folder the names in it (a new file or a rename). A test
+     * replaces it to see the order of the steps, or to make it fail.
+     */
     @Volatile
-    internal var syncToDisk: (File) -> Unit = { file -> FileInputStream(file).use { it.fd.sync() } }
+    internal var syncToDisk: (File) -> Unit = { file ->
+        if (file.isDirectory) syncFolder(file) else FileInputStream(file).use { it.fd.sync() }
+    }
+
+    /** A FileInputStream does not open a folder: fsync its descriptor through Os. */
+    private fun syncFolder(folder: File) {
+        val fd = try {
+            Os.open(folder.path, OsConstants.O_RDONLY, 0)
+        } catch (e: ErrnoException) {
+            throw IOException("could not open the folder", e)
+        }
+        try {
+            Os.fsync(fd)
+        } catch (e: ErrnoException) {
+            throw IOException("could not sync the folder", e)
+        } finally {
+            runCatching { Os.close(fd) }
+        }
+    }
 
     /**
-     * Waits until the disk holds the live keys file and the live cache. wallet2 writes both with no fsync,
-     * and a password check reads the page cache, so a power cut soon after the re-key can leave a pair with
-     * missing data. False when the wait failed: then the backup must stay.
+     * Waits until the disk holds the live keys file, the live cache and their names in the folder. wallet2
+     * writes both files with no fsync, each through a `.new` file and a rename, and a password check reads
+     * the page cache, so a power cut soon after the re-key can leave a pair with missing data. False when
+     * the wait failed: then the backup must stay.
      */
     fun syncLiveFiles(path: String): Boolean {
         val files = Files(path)
         return try {
             syncToDisk(files.keys)
             syncToDisk(files.cache)
+            syncToDisk(folderOf(files.cache))
             true
         } catch (e: IOException) {
             Timber.w("Could not wait for the disk after the password change: %s", e.message)
             false
         }
     }
+
+    /**
+     * Waits until the disk holds a wallet that wallet2 just made at [path]: its keys file, its cache when
+     * there is one, and their names in the folder. wallet2 writes them with no fsync, and a power cut soon
+     * after a create can leave a keys file with no data, which no password opens. False when the wait
+     * failed; the wallet is still made.
+     */
+    fun syncNewWallet(path: String): Boolean {
+        val files = Files(path)
+        return try {
+            syncToDisk(files.keys)
+            if (files.cache.isFile) syncToDisk(files.cache)
+            syncToDisk(folderOf(files.cache))
+            true
+        } catch (e: IOException) {
+            Timber.w("Could not wait for the disk after the wallet was made: %s", e.message)
+            false
+        }
+    }
+
+    private fun folderOf(file: File): File = file.absoluteFile.parentFile ?: File(".")
 
     /** Removes the backup. True when nothing of it is left. */
     fun removeBackup(path: String): Boolean {
