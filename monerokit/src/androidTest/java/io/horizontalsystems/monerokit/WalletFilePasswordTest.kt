@@ -591,6 +591,38 @@ class WalletFilePasswordTest {
     }
 
     /**
+     * The folders that a start set aside for an empty keys file hold the wallet's address, and maybe an old
+     * cache: they go with the wallet. Another wallet's files stay, also one whose name starts with this one.
+     */
+    @Test
+    fun deleteWalletRemovesEveryEmptyKeysAsideFolderAndNothingElse() {
+        val walletId = newWalletId()
+        val folder = keys(walletId).parentFile!!
+        val name = cache(walletId).name
+        keys(walletId).writeBytes(ByteArray(0))
+        cache(walletId).writeBytes(ByteArray(64) { 7 })
+        for (aside in listOf("$name.empty-keys", "$name.empty-keys-2")) {
+            File(folder, aside).apply { assertTrue(mkdir()) }.let {
+                File(it, "$name.keys").writeBytes(ByteArray(0))
+                File(it, "$name.address.txt").writeText("placeholder")
+            }
+        }
+        val others = listOf("${name}2", "${name}2.keys", "other.keys")
+        others.forEach { File(folder, it).writeText("another wallet") }
+        File(folder, "${name}2.empty-keys").apply { assertTrue(mkdir()) }
+            .let { File(it, "${name}2.keys").writeBytes(ByteArray(0)) }
+
+        assertTrue(MoneroKit.deleteWallet(context, walletId))
+
+        assertEquals(
+            "the delete left files of this wallet or took files of another",
+            (others + "${name}2.empty-keys").toSet(),
+            folder.list().orEmpty().toSet()
+        )
+        assertTrue(File(folder, "${name}2.empty-keys/${name}2.keys").exists())
+    }
+
+    /**
      * The old cache holds the balance: after a kill between the keys write and the cache write, the
      * wallet shows it at once, with no node and no rescan. Needs the local regtest chain.
      */
