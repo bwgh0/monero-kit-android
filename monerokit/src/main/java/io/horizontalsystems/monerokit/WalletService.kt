@@ -52,6 +52,12 @@ class WalletService(
         private const val CLOSE_GRACE_MS = 2_000L
         // How often a start checks for an abandon that came before its node contact could see it.
         private const val START_ABORT_POLL_MS = 250L
+
+        // How far past the last known account and subaddress a scan finds a payment. wallet2's own value in
+        // this build is 20 subaddresses (Monerujo patch 0002; standard wallet2 and iOS have 200). The app
+        // lets a user make up to 190 unused addresses in a row, so a restore from the seed needs 200.
+        const val LOOKAHEAD_ACCOUNTS = 5
+        const val LOOKAHEAD_SUBADDRESSES = 200
     }
 
     private var observer: Observer? = null
@@ -571,6 +577,7 @@ class WalletService(
             if (wallet == null) {
                 null
             } else {
+                setLookahead(wallet)
                 try {
                     wallet.refreshHistory()
                     observer?.onInitialWalletState(Balance(wallet.balance, wallet.unlockedBalance), wallet.history.all)
@@ -585,6 +592,22 @@ class WalletService(
         } else {
             Timber.d("service.openWallet wallet path does not exists %s", path)
             null
+        }
+    }
+
+    /**
+     * Sets the kit's subaddress lookahead on a wallet that just opened: a new one, a restored one or an
+     * existing file. wallet2 reads its own value (20) from the `.keys` file at each open, and nothing writes
+     * that file after this call, so it runs at every open. wallet2 adds the missing keys to its scan table
+     * at once (about 900 on a first open; a stored cache already has them). Nothing scans yet: refresh
+     * starts in [start]. A wallet that scanned past a far payment before needs Reset Sync Data to show it.
+     */
+    private fun setLookahead(wallet: Wallet) {
+        try {
+            wallet.setSubaddressLookahead(LOOKAHEAD_ACCOUNTS, LOOKAHEAD_SUBADDRESSES)
+        } catch (e: Throwable) {
+            // The wallet still opens, with wallet2's own lookahead.
+            Timber.e(e, "Could not set the subaddress lookahead")
         }
     }
 

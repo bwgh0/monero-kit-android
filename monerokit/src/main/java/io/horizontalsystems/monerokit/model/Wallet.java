@@ -584,6 +584,12 @@ public class Wallet {
 
     public native void addSubaddress(int accountIndex, String label);
 
+    /**
+     * How many accounts and subaddresses past the last known one wallet2 scans for. wallet2 grows its scan
+     * table at once when a value goes up. Call it only while no refresh runs. Both values must be above 0.
+     */
+    public native void setSubaddressLookahead(int accounts, int subaddresses);
+
     public String getLastSubaddress(int accountIndex) {
         return getSubaddress(accountIndex, getNumSubaddresses(accountIndex) - 1);
     }

@@ -2064,6 +2064,19 @@ Java_io_horizontalsystems_monerokit_model_Wallet_addSubaddress(JNIEnv *env, jobj
     JNI_CATCH_VOID
 }
 
+// virtual void setSubaddressLookahead(uint32_t major, uint32_t minor) = 0;
+// wallet2 (0.18.5.4) grows its scan table at once when a value goes up. It changes the table the
+// refresh scan reads, with no lock: call it only while no refresh runs. wallet2 throws for a zero.
+JNIEXPORT void JNICALL
+Java_io_horizontalsystems_monerokit_model_Wallet_setSubaddressLookahead(JNIEnv *env, jobject instance,
+                                                              jint major, jint minor) {
+    JNI_TRY
+    Monero::Wallet *wallet = getHandle<Monero::Wallet>(env, instance);
+    if (wallet == nullptr) return;
+    wallet->setSubaddressLookahead(static_cast<uint32_t>(major), static_cast<uint32_t>(minor));
+    JNI_CATCH_VOID
+}
+
 /*JNIEXPORT jstring JNICALL
 Java_io_horizontalsystems_monerokit_model_Wallet_getLastSubaddress(JNIEnv *env, jobject instance,
                                                          jint accountIndex) {
