@@ -731,8 +731,10 @@ class WalletService(
                 updateDaemonState(wallet, wallet.blockChainHeight)
                 Timber.d("refreshed() publishes height %d", daemonHeight)
                 wallet.refreshHistory()
-                if (observer != null) {
-                    updated = !observer!!.onRefreshed(wallet, walletFullStatus, true)
+                // Read once: stop() on another thread sets the observer to null between a test and a call.
+                val current = observer
+                if (current != null) {
+                    updated = !current.onRefreshed(wallet, walletFullStatus, true)
                 }
             }
         }
